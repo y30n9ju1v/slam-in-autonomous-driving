@@ -507,7 +507,7 @@ latexmath:[\mathbf{p}']와 latexmath:[\mathbf{p}] 모두 순허수 쿼터니언�
 
 이 책에서는 주로 latexmath:[\mathrm{SO}(3)]과 병진 벡터의 조합을 이용해 이후의 운동 방정식과 필터링 관계를 유도합니다. 따라서 latexmath:[\mathrm{SE}(3)]과 latexmath:[\mathfrak{se}(3)]에 대한 상세한 소개는 생략하겠습니다.
 
-==== latexmath:[\mathrm{SO}(3)] 위의 BCH 선형 근사
+==== SO(3) 위의 BCH 선형 근사
 
 베이커-캠벨-하우스도르프(BCH, Baker-Campbell-Hausdorff) 공식<<gilmore1974baker>>은 리 대수에서의 미소량 덧셈과 리 군에서의 미소량 곱셈 사이의 관계를 제공하며, 다양한 함수의 선형화에 널리 사용됩니다. 여기서는 결론만 제시합니다.
 
@@ -804,11 +804,11 @@ latexmath:[\mathbf{R}]이 시간에 따라 변한다고 가정합시다. latexma
 
 ==== 그 밖의 운동학 표현
 
-===== latexmath:[\mathfrak{so}(3)] 위의 운동학
+===== so(3) 위의 운동학
 
 수학 기호에 물리적 의미를 부여하기 위해 앞으로는 각속도를 latexmath:[\boldsymbol{\omega}]로, 회전 벡터를 latexmath:[\boldsymbol{\phi}]로 표기하겠습니다. 로드리게스 공식에 의해 latexmath:[\mathbf{R} = \mathrm{Exp}(\boldsymbol{\phi})]입니다. 이제 latexmath:[\boldsymbol{\phi}]의 시간 미분과 순간 각속도 latexmath:[\boldsymbol{\omega}] 사이의 관계를 살펴봅시다.
 
-BCH 공식은 리 군과 리 대수의 증분 사이의 관계를 알려줍니다. 시각 latex:[t]에서 latex:[t + \Delta t]로 가는 동안 latexmath:[\mathfrak{so}(3)]에서 latexmath:[\boldsymbol{\phi}(t)]가 latexmath:[\boldsymbol{\phi}(t) + \Delta \boldsymbol{\phi}]로 변하고, 동시에 latexmath:[\mathrm{SO}(3)]에서 latexmath:[\mathbf{R}]이 latexmath:[\mathbf{R} \cdot \Delta \mathbf{R}]로 변한다고 가정하면, BCH 근사에 따라 다음이 성립합니다.
+BCH 공식은 리 군과 리 대수의 증분 사이의 관계를 알려줍니다. 시각 latexmath:[t]에서 latexmath:[t + \Delta t]로 가는 동안 latexmath:[\mathfrak{so}(3)]에서 latexmath:[\boldsymbol{\phi}(t)]가 latexmath:[\boldsymbol{\phi}(t) + \Delta \boldsymbol{\phi}]로 변하고, 동시에 latexmath:[\mathrm{SO}(3)]에서 latexmath:[\mathbf{R}]이 latexmath:[\mathbf{R} \cdot \Delta \mathbf{R}]로 변한다고 가정하면, BCH 근사에 따라 다음이 성립합니다.
 
 [stem]
 ++++
@@ -842,7 +842,7 @@ latexmath:[\mathrm{SO}(3)] 차원에서는 각속도의 정의에 따라 latexma
 
 이는 latexmath:[\mathfrak{so}(3)] 위의 시간 미분과 latexmath:[\mathrm{SO}(3)] 위의 순간 각속도 사이의 관계를 보여줍니다. 원리상 이 양을 써서 이후의 필터나 최적화기를 유도할 수도 있지만, 물리적 의미가 latexmath:[\boldsymbol{\omega}]만큼 직관적이지 않아 실제로 이 방식을 선택하는 경우는 매우 드뭅니다.
 
-===== latexmath:[\mathrm{SO}(3) + \mathbf{t}] 위의 운동학
+===== SO(3) + t 위의 운동학
 
 여기에 선속도를 함께 포함시켜 latexmath:[\mathbf{v} = \dot{\mathbf{t}}]라고 두면, 시스템의 운동학 방정식은 다음과 같이 쓸 수 있습니다.
 
@@ -853,7 +853,7 @@ latexmath:[\mathrm{SO}(3)] 차원에서는 각속도의 정의에 따라 latexma
 
 이 접근법은 가장 단순하고 직관적이어서 가장 널리 채택됩니다.
 
-===== latexmath:[\mathrm{SE}(3)] 위의 운동학
+===== SE(3) 위의 운동학
 
 latexmath:[\mathrm{SE}(3)] 위에서도 운동학을 유도하고 이를 latexmath:[\mathrm{SO}(3)]의 지수 사상과 일치시킬 수 있습니다. 다만 선속도 부분에 약간의 조정이 필요합니다. 변환 행렬을 다음과 같이 두면,
 
@@ -911,7 +911,7 @@ latexmath:[\mathrm{SE}(3)] 위에서도 운동학을 유도하고 이를 latexma
 \dot{\mathbf{T}} = \mathbf{T} \boldsymbol{\xi}^{\wedge}
 ++++
 
-===== latexmath:[\mathfrak{se}(3)] 위의 운동학
+===== se(3) 위의 운동학
 
 리 대수를 latexmath:[\boldsymbol{\varphi}]라고 합시다. latexmath:[\boldsymbol{\varphi}]의 운동학을 유도할 때도 <<sec-so3-kinematics>>과 동일한 접근법을 사용합니다. BCH 근사에 따르면 latexmath:[\boldsymbol{\varphi}]가 latexmath:[\Delta \boldsymbol{\varphi}]만큼 증가할 때 latexmath:[\mathbf{T}]의 오른쪽에 latexmath:[\Delta \mathbf{T}]가 곱해집니다. 앞과 유사하게 전개하면 다음과 같습니다.
 
