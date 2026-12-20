@@ -1,0 +1,1394 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-02]]
+== 기본 수학 복습
+
+다양한 센서 처리 기법으로 들어가기에 앞서 기본적인 수학 개념 몇 가지를 복습하겠습니다. 이 책은 저의 전작 《비주얼 SLAM 입문》<<Gao2017>>에서 확립한 표기 관례를 대체로 따릅니다. 불필요한 중복을 피하기 위해 독자 여러분이 그 책에 소개된 기본 기하학 지식에 이미 익숙하다고 가정하겠습니다. 따라서 쿼터니언을 회전 행렬로 변환하는 과정 등을 구구절절 되풀이하지 않고, 독자가 언제든 다시 참조할 수 있도록 핵심 결론만 간략히 정리합니다. 다만 전작<<Gao2017>>에서 충분히 다루지 않은 주제는 이 장에서 필요에 따라 추가 설명과 유도를 덧붙이겠습니다.
+
+=== 기하학
+
+==== 좌표계
+
+자율주행 차량의 위치와 자세(방향)를 기술하려면 먼저 다양한 좌표계를 정의해야 합니다. 우선 세계 안에 고정된 좌표계가 존재한다고 가정하고, 이를 **세계 좌표계(world coordinate system)** 또는 **관성 좌표계(inertial coordinate system)**라고 부릅니다. 현실 세계에서 이 좌표계를 정의하는 방법은 여러 가지가 있지만, 원리적으로는 단순히 고정된 좌표계 하나로 생각하면 됩니다. 차량이 세계 좌표계 안에서 움직일 때 차량 자체의 좌표계(**차체 좌표계(body coordinate system)** 또는 **바디 프레임**)와 세계 좌표계 사이에는 변환 관계가 존재합니다. 이 변환 관계가 시간에 따라 변함으로써 차량의 **선속도**, **각속도**, **가속도** 같은 물리량을 정의할 수 있습니다. 이것이 바로 차량의 운동 과정입니다.
+
+그러나 선속도, 각속도, 특히 자세(attitude)가 수학적으로 무엇을 의미하는지 설명하는 일은 생각보다 직관적이지 않습니다. 차량의 자세는 보통 **회전 행렬**이나 **쿼터니언**으로 기술합니다. 이들이 시간에 따라 변할 때 각속도는 몇 차원 벡터로 표현해야 할까요? 각속도 벡터는 회전 행렬이나 쿼터니언에 어떻게 작용할까요? 서로 다른 정의들 사이에 형식적 차이가 있을까요? 본질적으로는 같을까요? 이 장에서는 바로 이러한 질문들에 답하고자 합니다.
+
+3차원 좌표계는 공간상의 세 벡터로 구성됩니다. 대개 길이가 1이고 서로 직교하는 단위 직교 벡터 집합을 기준 좌표계(reference frame)로 선택합니다. 예를 들어 latexmath:[(\mathbf{e}_1, \mathbf{e}_2, \mathbf{e}_3)]이 세계 좌표계의 세 기저 벡터라면, 이 세 벡터는 길이가 1이고 서로의 내적이 0임을 뜻합니다. 이때 좌표계(기준 프레임) latexmath:[E = \{\mathbf{e}_1, \mathbf{e}_2, \mathbf{e}_3\}]을 선택했다고 말합니다. 그러면 임의의 3차원 공간 벡터 latexmath:[\mathbf{a}]는 이 기준 좌표계에서 다음과 같이 표현됩니다.
+
+[stem]
+++++
+\mathbf{a} = a_1 \mathbf{e}_1 + a_2 \mathbf{e}_2 + a_3 \mathbf{e}_3
+++++
+
+여기서 latexmath:[(a_1, a_2, a_3)]은 벡터 latexmath:[\mathbf{a}]의 좌표입니다.
+
+기준 좌표계와 좌표를 지정하지 않더라도 벡터 사이에는 다양한 연산을 수행할 수 있다는 점에 유의하십시오. 예를 들어 두 벡터 latexmath:[\mathbf{a}]와 latexmath:[\mathbf{b}] 사이에서 다음과 같은 연산을 정의할 수 있습니다.
+
+1. **덧셈과 뺄셈**: 두 벡터를 더하거나 뺀 결과 역시 벡터이며 평행사변형 법칙을 따릅니다.
++
+[stem]
+++++
+\mathbf{c} = \mathbf{a} \pm \mathbf{b}
+++++
++
+벡터가 좌표로 주어져 있다면 각 성분을 그대로 더하거나 빼면 됩니다.
+
+2. **스칼라 곱**: 벡터에 임의의 스칼라 latexmath:[k \in \mathbb{R}]을 곱하면 벡터가 확대·축소되어 또 다른 벡터가 됩니다.
++
+[stem]
+++++
+\mathbf{b} = k \mathbf{a}
+++++
++
+좌표가 주어져 있다면 각 성분에 해당 스칼라를 곱합니다.
+
+3. **크기(노름) 계산**: 벡터의 길이는 다음과 같이 표기합니다.
++
+[stem]
+++++
+\| \mathbf{a} \|
+++++
++
+길이는 스칼라 값입니다. 수학적으로는 민코프스키(Minkowski) 공간처럼 벡터의 길이 제곱이 0이나 음수가 될 수도 있지만, 자율주행의 물리 세계에서는 유클리드 공간을 다루므로 벡터의 길이는 항상 음이 아닙니다.
+
+4. **내적(dot product)**: 두 벡터의 내적은 두 벡터의 길이와 사잇각의 코사인 값을 곱한 스칼라입니다.
++
+[stem]
+++++
+\mathbf{a} \cdot \mathbf{b} = \|\mathbf{a}\| \|\mathbf{b}\| \cos \langle \mathbf{a}, \mathbf{b} \rangle
+++++
++
+좌표가 주어져 있다면 대응하는 성분들의 곱을 모두 더해 계산합니다.
+
+5. **외적(cross product)**: 두 벡터의 외적은 두 벡터가 이루는 평면에 수직인 방향을 갖고, 크기는 두 벡터의 길이와 사잇각의 사인 값을 곱한 또 다른 벡터입니다. 벡터 latexmath:[\mathbf{a}, \mathbf{b}]가 latexmath:[\mathbf{e}_1, \mathbf{e}_2, \mathbf{e}_3] 좌표계에 정의되어 있다면 외적은 다음과 같이 쓸 수 있습니다.
++
+[stem]
+++++
+\mathbf{a} \times \mathbf{b} =
+\begin{vmatrix}
+\mathbf{e}_1 & \mathbf{e}_2 & \mathbf{e}_3 \\
+a_1 & a_2 & a_3 \\
+b_1 & b_2 & b_3
+\end{vmatrix}
+=
+\begin{bmatrix}
+a_2 b_3 - a_3 b_2 \\
+a_3 b_1 - a_1 b_3 \\
+a_1 b_2 - a_2 b_1
+\end{bmatrix}
+=
+\begin{bmatrix}
+0 & -a_3 & a_2 \\
+a_3 & 0 & -a_1 \\
+-a_2 & a_1 & 0
+\end{bmatrix} \mathbf{b}
+\triangleq \mathbf{a}^{\wedge} \mathbf{b}
+++++
++
+이처럼 첫 번째 벡터를 **반대칭(skew-symmetric)** 행렬 footnote:[반대칭 행렬은 latexmath:[\mathbf{A}^\top = -\mathbf{A}]를 만족합니다.] 형태로 바꾸면 외적도 통상적인 행렬-벡터 곱으로 표현할 수 있습니다. 이 변환을 나타내기 위해 latexmath:[{}^{\wedge}] 기호를 사용합니다.
++
+[stem]
+++++
+\mathbf{a}^{\wedge} =
+\begin{bmatrix}
+0 & -a_3 & a_2 \\
+a_3 & 0 & -a_1 \\
+-a_2 & a_1 & 0
+\end{bmatrix} = \mathbf{A}
+++++
++
+이 연산자는 **일대일 대응(one-to-one mapping)**이므로, 임의의 벡터에 유일하게 대응하는 반대칭 행렬이 존재하고 그 역도 성립합니다. 반대칭 행렬에서 벡터로 되돌리는 사상은 latexmath:[{}^{\vee}] 기호로 표기합니다.
++
+[stem]
+++++
+\mathbf{A}^{\vee} = \mathbf{a}
+++++
++
+반대칭 행렬 연산자는 앞으로의 본문에서 매우 자주 등장하는 기호이므로 익숙해져야 합니다. 다른 문헌에서는 latexmath:[\mathbf{a}_\times, \mathbf{a}^\times, [\mathbf{a}\]_\times, \hat{\mathbf{a}}] 등으로 표기하기도 하지만<<Qin2018>> 모두 같은 뜻입니다. 이 책에서는 더 간결해 보이도록 오른쪽 위 첨자인 latexmath:[\wedge]와 latexmath:[\vee]를 통일해 사용합니다.
+
+마지막으로, 기준 좌표계를 지정하지 않더라도 벡터는 위의 연산을 모두 수행할 수 있으며 그 결과는 좌표계 선택과 무관합니다. 반대로 기준 좌표계와 좌표를 지정하면 위의 연산들을 좌표 수치로 표현해 계산할 수 있습니다.
+
+[[fig-coordinate-system]]
+.대표적인 자율주행 차량 센서의 차체 좌표계와 세계 좌표계
+image::math-basics-coordinate-system.png[자율주행 차량 센서의 차체 좌표계와 세계 좌표계]
+
+자율주행 차량에는 여러 종류의 센서가 탑재됩니다. 보통 각 센서마다 고유한 기준 좌표계가 있다고 가정하며, 축 방향은 각 센서의 관례에 따라 정의됩니다. 예를 들어 <<fig-coordinate-system>>에서 차량의 IMU, 64채널 라이다, 카메라는 모두 각자의 기준 좌표계를 가집니다. 차체 좌표계는 대개 **전방-좌측-상방(FLU, front-left-up)** footnote:[“전방-좌측-상방” 규약은 오른손 법칙에 따라 latexmath:[X]축이 앞쪽, latexmath:[Y]축이 왼쪽, latexmath:[Z]축이 위쪽을 향함을 의미합니다. “우측-전방-상방” 규약도 마찬가지 원리입니다.] 또는 **우측-전방-상방(RFU, right-front-up)** 순서를 사용하며, 카메라 좌표계는 흔히 **우측-하방-전방(RDF, right-down-front)** 순서를 따릅니다. 따라서 센서들의 좌표계 사이에는 회전 및 병진 변환 관계가 존재하며, 이를 회전 행렬과 병진 벡터로 나타냅니다.
+
+공간상의 한 점 latexmath:[\mathbf{p}]가 세계 좌표계에서 좌표 latexmath:[\mathbf{p}_w]를 갖고, 차량의 차체 좌표계에서 좌표 latexmath:[\mathbf{p}_b]를 갖는다고 가정하면, 회전 행렬 latexmath:[\mathbf{R}_{wb}]와 병진 벡터 latexmath:[\mathbf{t}_{wb}]를 다음과 같이 정의합니다.
+
+[stem]
+++++
+\mathbf{p}_w = \mathbf{R}_{wb} \mathbf{p}_b + \mathbf{t}_{wb}
+++++
+
+여기서 독자 여러분이 반드시 짚고 넘어가야 할 핵심 사항은 다음 세 가지입니다.
+
+1. 먼저 우리는 **좌표(coordinates)** 사이의 변환 관계를 정의합니다. latexmath:[\mathbf{R}_{wb}]와 latexmath:[\mathbf{t}_{wb}]는 벡터의 좌표를 변환하는 데 쓰입니다. 일부 자료에서는 **좌표축(또는 기저)** 사이의 변환을 다루면서 회전과 병진을 어떤 좌표축이 다른 위치로 이동하는 변환으로 해석하기도 합니다. 이 정의는 본서의 정의와 반대이므로 주의해야 합니다 footnote:[하나는 좌표의 변환을, 다른 하나는 기저의 변환을 다룹니다. 혼동하지 않도록 유의하십시오.].
+2. latexmath:[\mathbf{R}_{wb}, \mathbf{t}_{wb}]를 하나의 **변환 행렬(transformation matrix)** latexmath:[\mathbf{T}_{wb}]로 묶어 좌표 변환을 동차 좌표(homogeneous) 형태로 쓸 수도 있습니다.
++
+[stem]
+++++
+\mathbf{p}_w = \mathbf{T}_{wb} \mathbf{p}_b
+++++
++
+이렇게 쓰면 논의가 변환 행렬 latexmath:[\mathbf{T}]의 성질로 바뀝니다. latexmath:[\mathbf{T}]의 구체적인 형태는 다음과 같습니다.
++
+[stem]
+++++
+\mathbf{T}_{wb} =
+\begin{bmatrix}
+\mathbf{R}_{wb} & \mathbf{t}_{wb} \\
+\mathbf{0}^\top & 1
+\end{bmatrix} \in \mathbb{R}^{4 \times 4}
+++++
++
+다만 뒤에서 다룰 IMU는 latexmath:[\mathbf{T}]의 미분을 직접 측정하지 않기 때문에, 이 책에서는 변환 행렬 형태보다 latexmath:[\mathbf{R}]과 latexmath:[\mathbf{t}]를 분리해 다루는 쪽을 선호합니다.
+3. 이 책의 첨자 읽기 순서는 **오른쪽에서 왼쪽**입니다. 즉, 첨자 latexmath:[wb]는 오른쪽의 latexmath:[b] 좌표계 변수에 곱해져 latexmath:[w] 좌표계 변수를 얻는다는 뜻입니다. 이렇게 하면 수식을 쓰고 읽기가 훨씬 자연스럽고 직관적입니다. 문헌마다 좌표계의 위·아래 첨자를 다루는 방식이 제각각이어서, 왼쪽에 쓰거나 위에 쓰거나 심지어 변수 하나에 네 개의 표시(좌우 위아래 첨자)를 다는 책도 있습니다. 이 책은 일관되게 latexmath:[wb] 형태의 아래 첨자만 사용합니다. 게다가 대부분의 변수에 latexmath:[wb]가 공통으로 붙기 때문에, 간결함을 위해 대다수 수식에서는 이 첨자를 생략합니다. 앞으로는 서로 다른 시각이나 반복 횟수를 구분하는 첨자도 함께 등장하므로, 좌표계 첨자까지 모두 붙이면 수식이 지나치게 복잡해지기 때문입니다.
+
+모든 3차원 회전 행렬의 집합은 **특수 직교군(Special Orthogonal Group)** latexmath:[\mathrm{SO}(3)]을 이룹니다. 이는 다음 두 조건을 만족하는 latexmath:[3 \times 3] 실수 행렬입니다.
+
+* 직교 행렬입니다: latexmath:[\mathbf{R}^\top = \mathbf{R}^{-1}].
+* 행렬식이 1입니다: latexmath:[\det(\mathbf{R}) = 1].
+
+회전 행렬 외에도 회전은 **쿼터니언(quaternion)**이나 **회전 벡터(rotation vector)**로 표현할 수 있습니다. 아래에서 각 정의와 변환 관계를 복습하겠습니다.
+
+==== 회전 벡터
+
+**축-각(angle-axis)**이라고도 불리는 회전 벡터는 latexmath:[\mathrm{SO}(3)]의 리 대수(Lie algebra) latexmath:[\mathfrak{so}(3)]에 대응합니다. latexmath:[\mathfrak{so}(3)]는 latexmath:[\mathrm{SO}(3)]의 접공간(tangent space)이므로, 뒤에서 보듯 회전 벡터는 각속도를 표현하는 데에도 사용할 수 있습니다.
+
+회전 벡터를 latexmath:[\mathbf{w} \in \mathbb{R}^3]으로 표기하고 방향과 크기로 분해하여 latexmath:[\mathbf{w} = \theta \mathbf{n}]이라 두겠습니다. 회전 벡터에서 회전 행렬로 변환하는 관계는 **로드리게스 공식(Rodrigues' formula)** 또는 latexmath:[\mathrm{SO}(3)] 위의 지수 사상(exponential map)으로 기술됩니다.
+
+[[eq-rodrigues,로드리게스 공식]]
+[stem]
+++++
+\mathbf{R} = \cos \theta \, \mathbf{I} + (1 - \cos \theta) \mathbf{n}\mathbf{n}^\top + \sin \theta \, \mathbf{n}^{\wedge} = \exp(\mathbf{w}^{\wedge})
+++++
+
+여기서 latexmath:[\exp]를 테일러 급수로 전개해 정리하면 왼쪽 식과 같아집니다. 표기를 간결하게 하기 위해 대문자 latexmath:[\mathrm{Exp}]를 다음과 같이 정의하겠습니다.
+
+[stem]
+++++
+\mathrm{Exp}(\mathbf{w}) = \exp(\mathbf{w}^{\wedge})
+++++
+
+이렇게 쓰면 latexmath:[{}^{\wedge}] 기호를 하나 줄일 수 있어 복잡한 수식이 훨씬 깔끔해집니다.
+
+반대로 회전 행렬에서 회전 벡터로 변환하는 관계는 로그 사상(logarithmic map)으로 표현됩니다.
+
+[stem]
+++++
+\mathbf{w} = \log(\mathbf{R})^{\vee} = \mathrm{Log}(\mathbf{R})
+++++
+
+축-각의 구체적인 계산 방법은 다음과 같습니다. 회전각 latexmath:[\theta]는 다음과 같이 구합니다.
+
+[[eq-r2theta,회전각 계산식]]
+[stem]
+++++
+\theta = \arccos \left( \frac{\mathrm{tr}(\mathbf{R}) - 1}{2} \right)
+++++
+
+그리고 회전축 latexmath:[\mathbf{n}]은 고윳값 1에 대응하는 latexmath:[\mathbf{R}]의 단위 고유벡터입니다.
+
+[[eq-r2n,회전축 조건식]]
+[stem]
+++++
+\mathbf{R} \mathbf{n} = \mathbf{n}
+++++
+
+==== 쿼터니언
+
+3차원 회전은 단위 쿼터니언으로도 기술할 수 있습니다. 확장된 복소수라고도 불리는 쿼터니언은 실수부 하나와 허수부 셋으로 구성됩니다. 이 책에서는 해밀턴(Hamilton) 쿼터니언 footnote:[취향에 따라 쿼터니언 정의에 약간의 변형이 있을 수 있으나, 해밀턴 규약이 가장 보편적이고 직관적인 정의입니다.]을 사용하며 다음과 같이 정의합니다.
+
+[stem]
+++++
+\mathbf{q} = q_0 + q_1 i + q_2 j + q_3 k
+++++
+
+여기서 latexmath:[q_0]은 실수부이고 latexmath:[q_1, q_2, q_3]은 허수부입니다. 허수 단위 latexmath:[i, j, k]는 다음 곱셈 규칙을 따릅니다.
+
+[[eq-quaternion-virtual,허수 단위 곱셈 규칙]]
+[stem]
+++++
+\begin{cases}
+i^2 = j^2 = k^2 = -1 \\
+ij = k, \quad ji = -k \\
+jk = i, \quad kj = -i \\
+ki = j, \quad ik = -j
+\end{cases}
+++++
+
+표기를 간결하게 하기 위해 세 허수부를 하나의 벡터로 묶어 쿼터니언을 스칼라부 latexmath:[s]와 벡터부 latexmath:[\mathbf{v}]의 조합으로 표현할 수 있습니다.
+
+[stem]
+++++
+\mathbf{q} = [s, \mathbf{v}]^\top
+++++
+
+벡터부를 이용하면 쿼터니언 곱셈을 매우 압축적인 형태로 쓸 수 있습니다.
+
+쿼터니언의 곱셈 규칙으로부터 자주 쓰이는 여러 연산을 유도할 수 있습니다. 아래에 정리했습니다.
+
+1. __덧셈과 뺄셈__
++
+두 쿼터니언 latexmath:[\mathbf{q}_a]와 latexmath:[\mathbf{q}_b]의 덧셈과 뺄셈은 다음과 같습니다.
++
+[stem]
+++++
+\mathbf{q}_a \pm \mathbf{q}_b = [s_a \pm s_b, \mathbf{v}_a \pm \mathbf{v}_b]^\top
+++++
+
+2. __곱셈__
++
+곱셈은 latexmath:[\mathbf{q}_a]의 각 항과 latexmath:[\mathbf{q}_b]의 각 항을 모두 곱해 더하되, <<eq-quaternion-virtual>>의 규칙을 적용하면 됩니다. 전개하면 다음과 같습니다.
++
+[stem]
+++++
+\begin{aligned}
+\mathbf{q}_a \mathbf{q}_b &= s_a s_b - x_a x_b - y_a y_b - z_a z_b \\
+&\quad + (s_a x_b + x_a s_b + y_a z_b - z_a y_b) i \\
+&\quad + (s_a y_b - x_a z_b + y_a s_b + z_a x_b) j \\
+&\quad + (s_a z_b + x_a y_b - y_a x_b + z_a s_b) k
+\end{aligned}
+++++
++
+다소 길어 보이지만 구조가 매우 정돈되어 있습니다. 벡터 형태와 내적·외적 연산으로 나타내면 훨씬 간결해집니다.
++
+[stem]
+++++
+\mathbf{q}_a \mathbf{q}_b = \left[ s_a s_b - \mathbf{v}_a^\top \mathbf{v}_b,\; s_a \mathbf{v}_b + s_b \mathbf{v}_a + \mathbf{v}_a \times \mathbf{v}_b \right]^\top
+++++
++
+이 정의에 따르면 두 실수 쿼터니언의 곱은 여전히 실수 쿼터니언이 되어 복소수와 일관성을 유지합니다. 다만 외적 항이 들어 있기 때문에 latexmath:[\mathbf{v}_a]와 latexmath:[\mathbf{v}_b]가 latexmath:[\mathbb{R}^3]에서 일직선상에 놓여 외적 항이 0이 되는 경우를 제외하면 쿼터니언 곱셈은 일반적으로 교환법칙이 성립하지 않습니다.
++
+이 책에서는 일반 곱셈과 쿼터니언 곱셈을 굳이 구분해 쓰지 않습니다. 일부 자료는 latexmath:[\otimes] 같은 기호로 쿼터니언 곱셈을 구별하지만, 이 책에서는 일관되게 일반 곱셈처럼 표기합니다. 쿼터니언은 보통 일반 벡터나 행렬과 직접 곱하지 않으므로 **곱셈의 의미는 분명합니다**.
+
+3. __노름(크기)__
++
+쿼터니언의 노름은 다음과 같이 정의됩니다.
++
+[stem]
+++++
+\| \mathbf{q}_a \| = \sqrt{s_a^2 + x_a^2 + y_a^2 + z_a^2}
+++++
++
+두 쿼터니언 곱의 노름은 각 노름의 곱과 같음을 확인할 수 있으며, 덕분에 단위 쿼터니언끼리 곱해도 여전히 단위 쿼터니언이 유지됩니다.
++
+[stem]
+++++
+\| \mathbf{q}_a \mathbf{q}_b \| = \|\mathbf{q}_a\| \|\mathbf{q}_b\|
+++++
+
+4. __켤레(conjugate)__
++
+쿼터니언의 켤레는 허수부의 부호를 뒤집어 얻습니다.
++
+[stem]
+++++
+\mathbf{q}_a^* = s_a - x_a i - y_a j - z_a k = [s_a, -\mathbf{v}_a]^\top
+++++
++
+쿼터니언에 자신의 켤레를 곱하면 실수부가 노름의 제곱인 실수 쿼터니언이 됩니다.
++
+[stem]
+++++
+\mathbf{q}^* \mathbf{q} = \mathbf{q} \mathbf{q}^* = [s^2 + \mathbf{v}^\top \mathbf{v}, \mathbf{0}]^\top
+++++
+
+5. __역원(inverse)__
++
+쿼터니언의 역원은 다음과 같이 정의됩니다.
++
+[[eq-quaternion-inverse,쿼터니언 역원 공식]]
+[stem]
+++++
+\mathbf{q}^{-1} = \mathbf{q}^* / \| \mathbf{q} \|^2
+++++
++
+이 정의에 따라 쿼터니언과 그 역원을 곱하면 실수 쿼터니언 latexmath:[\mathbf{1}]이 됩니다.
++
+[stem]
+++++
+\mathbf{q} \mathbf{q}^{-1} = \mathbf{q}^{-1} \mathbf{q} = \mathbf{1}
+++++
++
+만약 latexmath:[\mathbf{q}]가 단위 쿼터니언이라면 역원과 켤레는 같습니다. 또한 곱의 역원은 행렬과 비슷한 성질을 따릅니다.
++
+[stem]
+++++
+(\mathbf{q}_a \mathbf{q}_b)^{-1} = \mathbf{q}_b^{-1} \mathbf{q}_a^{-1}
+++++
+
+6. __스칼라 곱__
++
+벡터와 마찬가지로 쿼터니언에도 스칼라를 곱할 수 있습니다.
++
+[stem]
+++++
+k \mathbf{q} = [ks, k\mathbf{v}]^\top
+++++
+
+===== 쿼터니언으로 회전 표현하기
+
+공간상의 점의 회전은 쿼터니언으로 표현할 수 있습니다. 3차원 공간의 점 latexmath:[\mathbf{p} = [x, y, z\]^\top \in \mathbb{R}^3]과 단위 쿼터니언 latexmath:[\mathbf{q}]로 표현되는 회전이 있다고 가정하겠습니다. 점 latexmath:[\mathbf{p}]가 회전을 거쳐 latexmath:[\mathbf{p}']가 된다면 행렬로는 latexmath:[\mathbf{p}' = \mathbf{R}\mathbf{p}]로 적습니다. 이를 쿼터니언으로는 어떻게 나타낼까요?
+
+먼저 3차원 공간 점을 순허수 쿼터니언으로 표현합니다.
+
+[stem]
+++++
+\mathbf{p} = [0, x, y, z]^\top = [0, \mathbf{v}]^\top
+++++
+
+이는 쿼터니언의 세 허수부를 공간의 세 좌표축에 대응시키는 것과 같습니다. 그러면 회전된 점 latexmath:[\mathbf{p}']는 다음 곱으로 표현됩니다.
+
+[[eq-rotate-with-quaternion,쿼터니언 회전 공식]]
+[stem]
+++++
+\mathbf{p}' = \mathbf{q} \mathbf{p} \mathbf{q}^{-1}
+++++
+
+여기서 곱셈은 모두 쿼터니언 곱셈이며 결과 역시 쿼터니언입니다. 마지막으로 latexmath:[\mathbf{p}']의 허수부를 꺼내면 회전 후 점의 좌표를 얻습니다. 계산 결과의 실수부는 항상 0이 되어 순허수 쿼터니언임을 확인할 수 있습니다.
+
+===== 쿼터니언에서 회전 행렬 및 회전 벡터로의 변환
+
+임의의 단위 쿼터니언은 하나의 회전을 기술하며, 같은 회전을 회전 행렬이나 회전 벡터로도 기술할 수 있습니다. 이제 쿼터니언과 회전 벡터, 회전 행렬 사이의 관계를 살펴보겠습니다.
+
+이에 앞서 쿼터니언 곱셈 역시 행렬 곱셈 형태로 쓸 수 있다는 점을 짚고 넘어가겠습니다. 쿼터니언 latexmath:[\mathbf{q} = [s, \mathbf{v}\]^\top]에 대해 기호 latexmath:[{}^{+}]와 latexmath:[{}^{\oplus}]를 다음과 같이 정의합니다<<Barfoot2011>>.
+
+[stem]
+++++
+\mathbf{q}^{+} =
+\begin{bmatrix}
+s & -\mathbf{v}^\top \\
+\mathbf{v} & s\mathbf{I} + \mathbf{v}^{\wedge}
+\end{bmatrix},
+\qquad
+\mathbf{q}^{\oplus} =
+\begin{bmatrix}
+s & -\mathbf{v}^\top \\
+\mathbf{v} & s\mathbf{I} - \mathbf{v}^{\wedge}
+\end{bmatrix}
+++++
+
+이 기호들은 쿼터니언을 latexmath:[4 \times 4] 행렬로 사상합니다. 따라서 쿼터니언 곱셈은 다음처럼 행렬 형태로 적을 수 있습니다.
+
+[stem]
+++++
+\mathbf{q}_1^{+} \mathbf{q}_2 =
+\begin{bmatrix}
+s_1 & -\mathbf{v}_1^\top \\
+\mathbf{v}_1 & s_1\mathbf{I} + \mathbf{v}_1^{\wedge}
+\end{bmatrix}
+\begin{bmatrix}
+s_2 \\
+\mathbf{v}_2
+\end{bmatrix}
+=
+\begin{bmatrix}
+-\mathbf{v}_1^\top \mathbf{v}_2 + s_1 s_2 \\
+s_1 \mathbf{v}_2 + s_2 \mathbf{v}_1 + \mathbf{v}_1^{\wedge} \mathbf{v}_2
+\end{bmatrix}
+= \mathbf{q}_1 \mathbf{q}_2
+++++
+
+마찬가지로 다음 관계도 증명할 수 있습니다.
+
+[stem]
+++++
+\mathbf{q}_1 \mathbf{q}_2 = \mathbf{q}_1^{+} \mathbf{q}_2 = \mathbf{q}_2^{\oplus} \mathbf{q}_1
+++++
+
+이제 쿼터니언으로 공간상의 점을 회전하는 문제로 돌아가 보겠습니다. 앞선 논의를 따르면 다음을 얻습니다.
+
+[[eq-quaternion-to-rotation-matrix-derive,쿼터니언 회전의 행렬 전개]]
+[stem]
+++++
+\begin{aligned}
+\mathbf{p}' &= \mathbf{q} \mathbf{p} \mathbf{q}^{-1} = \mathbf{q}^{+} \mathbf{p}^{+} \mathbf{q}^{-1} \\
+&= \mathbf{q}^{+} (\mathbf{q}^{-1})^{\oplus} \mathbf{p}
+\end{aligned}
+++++
+
+두 기호에 대응하는 행렬을 대입하면 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{q}^{+} (\mathbf{q}^{-1})^{\oplus} =
+\begin{bmatrix}
+s & -\mathbf{v}^\top \\
+\mathbf{v} & s\mathbf{I} + \mathbf{v}^{\wedge}
+\end{bmatrix}
+\begin{bmatrix}
+s & \mathbf{v}^\top \\
+-\mathbf{v} & s\mathbf{I} + \mathbf{v}^{\wedge}
+\end{bmatrix}
+=
+\begin{bmatrix}
+1 & \mathbf{0}^\top \\
+\mathbf{0} & \mathbf{v}\mathbf{v}^\top + s^2 \mathbf{I} + 2s\mathbf{v}^{\wedge} + (\mathbf{v}^{\wedge})^2
+\end{bmatrix}
+++++
+
+latexmath:[\mathbf{p}']와 latexmath:[\mathbf{p}] 모두 순허수 쿼터니언이므로, 이 행렬의 오른쪽 아래 latexmath:[3 \times 3] 블록이 바로 쿼터니언에서 회전 행렬로 변환하는 공식입니다.
+
+[stem]
+++++
+\mathbf{R} = \mathbf{v}\mathbf{v}^\top + s^2 \mathbf{I} + 2s\mathbf{v}^{\wedge} + (\mathbf{v}^{\wedge})^2
+++++
+
+쿼터니언에서 회전 벡터로 변환하는 공식을 얻기 위해 위 식의 양변에 대각합(trace)을 취합니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathrm{tr}(\mathbf{R}) &= \mathrm{tr}(\mathbf{v}\mathbf{v}^\top) + 3s^2 + 2s \cdot 0 + \mathrm{tr}\!\left((\mathbf{v}^{\wedge})^2\right) \\
+&= v_1^2 + v_2^2 + v_3^2 + 3s^2 - 2(v_1^2 + v_2^2 + v_3^2) \\
+&= (1 - s^2) + 3s^2 - 2(1 - s^2) \\
+&= 4s^2 - 1
+\end{aligned}
+++++
+
+또한 <<eq-r2theta>>로부터 다음을 얻습니다.
+
+[stem]
+++++
+\begin{aligned}
+\theta &= \arccos\!\left(\frac{\mathrm{tr}(\mathbf{R}) - 1}{2}\right) \\
+&= \arccos(2s^2 - 1)
+\end{aligned}
+++++
+
+즉,
+
+[stem]
+++++
+\cos \theta = 2s^2 - 1 = 2 \cos^2 \frac{\theta}{2} - 1
+++++
+
+이므로 다음이 성립합니다.
+
+[stem]
+++++
+\theta = 2 \arccos s
+++++
+
+회전축에 관해서는 <<eq-quaternion-to-rotation-matrix-derive>>의 latexmath:[\mathbf{p}] 자리에 latexmath:[\mathbf{q}]의 허수부를 대입해 보면, 회전 후에도 변하지 않으므로 허수부 벡터 자체가 회전축임을 쉽게 확인할 수 있습니다. 따라서 이를 크기로 정규화하면 단위 회전축을 얻습니다. 정리하면 쿼터니언에서 회전 벡터로의 변환 공식은 다음과 같습니다.
+
+[[eq-rotation-vector-to-quaternion,쿼터니언-회전 벡터 변환식]]
+[stem]
+++++
+\begin{cases}
+\theta = 2 \arccos s \\
+[n_x, n_y, n_z]^\top = \mathbf{v} / \sin \dfrac{\theta}{2}
+\end{cases}
+++++
+
+쿼터니언은 단 네 개의 값만으로 회전을 표현할 수 있기 때문에 대다수 프로그램은 회전의 내부 저장 형식으로 쿼터니언을 선택합니다. 그 위에서 앞서 언급한 latexmath:[\vee]나 latexmath:[\log] 같은 행렬 연산 인터페이스 또는 네 성분을 꺼내는 쿼터니언 인터페이스를 제공합니다. 이런 프로그램을 사용할 때는 내부 저장 형식을 일일이 신경 쓰지 않고 행렬 인터페이스를 그대로 활용하면 됩니다.
+
+==== 리 군과 리 대수
+
+3차원 회전들은 3차원 회전군 latexmath:[\mathrm{SO}(3)]을 이루며, 그에 대응하는 리 대수는 latexmath:[\mathfrak{so}(3)]으로 표기합니다. 3차원 강체 변환들은 3차원 변환군 latexmath:[\mathrm{SE}(3)]을 이루며, 대응하는 리 대수는 latexmath:[\mathfrak{se}(3)]으로 표기합니다.
+
+리 대수 원소에서 리 군 원소로 가는 사상을 지수 사상(exponential mapping)이라고 합니다. latexmath:[\mathfrak{so}(3)]에서 latexmath:[\mathrm{SO}(3)]으로 가는 지수 사상은 다음과 같으며, 구체적인 계산은 <<eq-rodrigues>>으로 주어집니다.
+
+[stem]
+++++
+\exp(\boldsymbol{\phi}^{\wedge}) = \mathbf{R}
+++++
+
+역사상인 로그 사상(logarithmic mapping)은 다음과 같이 표기하며, 구체적인 계산은 <<eq-r2theta>>과 <<eq-r2n>>으로 주어집니다.
+
+[stem]
+++++
+\boldsymbol{\phi} = \log(\mathbf{R})^{\vee}
+++++
+
+이 책에서는 주로 latexmath:[\mathrm{SO}(3)]과 병진 벡터의 조합을 이용해 이후의 운동 방정식과 필터링 관계를 유도합니다. 따라서 latexmath:[\mathrm{SE}(3)]과 latexmath:[\mathfrak{se}(3)]에 대한 상세한 소개는 생략하겠습니다.
+
+==== latexmath:[\mathrm{SO}(3)] 위의 BCH 선형 근사
+
+베이커-캠벨-하우스도르프(BCH, Baker-Campbell-Hausdorff) 공식<<gilmore1974baker>>은 리 대수에서의 미소량 덧셈과 리 군에서의 미소량 곱셈 사이의 관계를 제공하며, 다양한 함수의 선형화에 널리 사용됩니다. 여기서는 결론만 제시합니다.
+
+latexmath:[\mathrm{SO}(3)]에서 어떤 회전 latexmath:[\mathbf{R}](대응하는 리 대수 latexmath:[\boldsymbol{\phi}])의 왼쪽에 작은 회전 latexmath:[\Delta \mathbf{R}](대응하는 리 대수 latexmath:[\Delta \boldsymbol{\phi}])를 곱하면 리 군에서는 latexmath:[\Delta \mathbf{R} \cdot \mathbf{R}]이 됩니다. BCH 근사에 따르면 이는 리 대수에서 latexmath:[\mathbf{J}_l^{-1}(\boldsymbol{\phi}) \Delta \boldsymbol{\phi} + \boldsymbol{\phi}]에 대응합니다. 따라서 간단히 다음과 같이 쓸 수 있습니다.
+
+[stem]
+++++
+\exp(\Delta \boldsymbol{\phi}^{\wedge}) \exp(\boldsymbol{\phi}^{\wedge}) = \exp\!\left( \left( \boldsymbol{\phi} + \mathbf{J}_l^{-1}(\boldsymbol{\phi}) \Delta \boldsymbol{\phi} \right)^{\wedge} \right)
+++++
+
+반대로 리 대수에서 latexmath:[\boldsymbol{\phi}]에 latexmath:[\Delta \boldsymbol{\phi}]를 더하는 연산은, 리 군에서 좌·우 야코비 행렬(Jacobian)을 적용한 곱셈으로 근사할 수 있습니다.
+
+[stem]
+++++
+\exp\!\left( (\boldsymbol{\phi} + \Delta \boldsymbol{\phi})^{\wedge} \right) = \exp\!\left( (\mathbf{J}_l(\boldsymbol{\phi}) \Delta \boldsymbol{\phi})^{\wedge} \right) \exp(\boldsymbol{\phi}^{\wedge}) = \exp(\boldsymbol{\phi}^{\wedge}) \exp\!\left( (\mathbf{J}_r(\boldsymbol{\phi}) \Delta \boldsymbol{\phi})^{\wedge} \right)
+++++
+
+여기서 latexmath:[\mathrm{SO}(3)]의 좌 야코비 행렬과 그 역행렬은 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{J}_l(\theta \mathbf{a}) &= \frac{\sin \theta}{\theta} \mathbf{I} + \left(1 - \frac{\sin \theta}{\theta}\right) \mathbf{a}\mathbf{a}^\top + \frac{1 - \cos \theta}{\theta} \mathbf{a}^{\wedge} \\
+\mathbf{J}_l^{-1}(\theta \mathbf{a}) &= \frac{\theta}{2} \cot \frac{\theta}{2} \, \mathbf{I} + \left(1 - \frac{\theta}{2} \cot \frac{\theta}{2}\right) \mathbf{a}\mathbf{a}^\top - \frac{\theta}{2} \mathbf{a}^{\wedge}
+\end{aligned}
+++++
+
+그리고 latexmath:[\mathrm{SO}(3)]의 우 야코비 행렬은 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{J}_r(\boldsymbol{\phi}) = \mathbf{J}_l(-\boldsymbol{\phi})
+++++
+
+리 대수 latexmath:[\boldsymbol{\phi}]와 latexmath:[\mathbf{R}]은 쉽게 대응시킬 수 있으므로, 수식을 간결하게 하기 위해 latexmath:[\mathbf{J}_r(\mathrm{Log}(\mathbf{R}))] 대신 간단히 latexmath:[\mathbf{J}_r(\mathbf{R})]이라고 쓰기도 합니다. 많은 경우 괄호 안의 인자마저 생략하고 곧바로 latexmath:[\mathbf{J}_r], latexmath:[\mathbf{J}_l]로 적습니다.
+
+위의 내용은 모두 전작<<Gao2017>>에서 이미 다룬 내용입니다. 상세한 유도 과정이 궁금한 독자는 <<Gao2017>>, <<Barfoot2016>>, <<Sola2017>>을 참고하시기 바랍니다. 이 책에서는 위의 결론들을 바로 사용하겠습니다.
+
+=== 운동학
+
+이제 시간에 따라 움직이는 3차원 물체를 생각해 보겠습니다. 이 절에서는 3차원 운동학을 표현하는 여러 관점을 탐구하며, 이 내용은 이후 장들과 긴밀히 연결됩니다. 3차원 운동학을 들여다보면 흥미로운 논의들이 이어집니다. 함께 살펴보겠습니다.
+
+[[sec-so3-kinematics]]
+==== 리 군 관점에서의 운동학
+
+앞서 물체의 회전과 병진은 각각 latexmath:[\mathbf{R}]과 latexmath:[\mathbf{t}]로 기술할 수 있다고 설명했습니다(여기서는 좌표계를 나타내는 아래 첨자 latexmath:[wb]를 생략합니다). 이들이 시간에 따라 연속적으로 변하면 시간 함수 latexmath:[\mathbf{R}(t)]와 latexmath:[\mathbf{t}(t)]가 됩니다. 병진 부분은 단순히 공역이 latexmath:[\mathbb{R}^3]인 함수여서 자명하므로, 회전 부분에 집중하겠습니다.
+
+latexmath:[\mathbf{R}]이 시간에 따라 변한다고 가정합시다. latexmath:[\mathbf{R}]이 직교 행렬이라는 성질로부터,
+
+[stem]
+++++
+\mathbf{R}^\top \mathbf{R} = \mathbf{I}
+++++
+
+양변을 시간으로 미분하면 다음을 쉽게 얻을 수 있습니다.
+
+[stem]
+++++
+\frac{\mathrm{d}}{\mathrm{d}t}(\mathbf{R}^\top \mathbf{R}) = \dot{\mathbf{R}}^\top \mathbf{R} + \mathbf{R}^\top \dot{\mathbf{R}} = \mathbf{0}
+++++
+
+즉, 다음이 성립합니다.
+
+[stem]
+++++
+\mathbf{R}^\top \dot{\mathbf{R}} = -(\mathbf{R}^\top \dot{\mathbf{R}})^\top
+++++
+
+보시다시피 latexmath:[\mathbf{R}^\top \dot{\mathbf{R}}]은 반대칭 행렬이며, 반대칭 행렬은 latexmath:[{}^{\wedge}] 기호로 벡터 형태로 나타낼 수 있습니다. latexmath:[\boldsymbol{\omega}^{\wedge} \in \mathbb{R}^{3 \times 3} = \mathbf{R}^\top \dot{\mathbf{R}}]이라 두면 latexmath:[\mathbf{R}]을 다음과 같은 미분방정식으로 쓸 수 있습니다.
+
+[[eq-poisson,푸아송 방정식]]
+[stem]
+++++
+\dot{\mathbf{R}} = \mathbf{R} \boldsymbol{\omega}^{\wedge}
+++++
+
+이 식은 **푸아송 방정식(Poisson equation)**<<Rauch1965>>으로도 알려져 있습니다. 물론 latexmath:[\mathbf{R}\mathbf{R}^\top = \mathbf{I}]에서 출발해 latexmath:[\boldsymbol{\omega}^{\wedge} = \dot{\mathbf{R}}\mathbf{R}^\top]으로 정의하면 latexmath:[\dot{\mathbf{R}} = \boldsymbol{\omega}^{\wedge}\mathbf{R}]을 얻을 수도 있습니다. 이 두 형태는 겉모습만 다를 뿐 본질적으로 동등합니다.
+
+순간적인 변화만 고려하면 고정된 시각 latexmath:[t]에서 latexmath:[\boldsymbol{\omega}]는 상수로 볼 수 있습니다. 물리적으로 latexmath:[\boldsymbol{\omega}]를 **순간 각속도(instantaneous angular velocity)**라고 부릅니다. 시각 latexmath:[t_0]의 초기 회전 행렬 latexmath:[\mathbf{R}(t_0)]이 주어졌을 때 위 미분방정식의 해는 다음과 같습니다.
+
+[[eq-so3-sol,SO(3) 지수 사상 해]]
+[stem]
+++++
+\mathbf{R}(t) = \mathbf{R}(t_0) \exp\!\left(\boldsymbol{\omega}^{\wedge}(t - t_0)\right)
+++++
+
+리 군과 리 대수에 익숙한 독자라면 <<eq-so3-sol>>이 바로 latexmath:[\mathrm{SO}(3)] 위의 지수 사상임을 한눈에 알아볼 것입니다. latexmath:[\Delta t = t - t_0]으로 두면 다음과 같이 쓸 수도 있습니다.
+
+[[eq-so3-discrete,SO(3) 이산 시간 갱신식]]
+[stem]
+++++
+\mathbf{R}(t) = \mathbf{R}(t_0) \mathrm{Exp}(\boldsymbol{\omega} \Delta t)
+++++
+
+다른 관점으로는 latexmath:[\mathbf{R}(t)]를 시각 latexmath:[t_0] 근방에서 테일러 급수로 전개해 1차 근사를 취할 수 있습니다.
+
+[[eq-so3-linear-approx,SO(3) 1차 선형 근사]]
+[stem]
+++++
+\begin{aligned}
+\mathbf{R}(t_0 + \Delta t) &\approx \mathbf{R}(t_0) + \dot{\mathbf{R}}(t_0) \Delta t \\
+&= \mathbf{R}(t_0) + \mathbf{R}(t_0) \boldsymbol{\omega}^{\wedge} \Delta t \\
+&= \mathbf{R}(t_0)(\mathbf{I} + \boldsymbol{\omega}^{\wedge} \Delta t)
+\end{aligned}
+++++
+
+이는 지수 사상의 근사 형태를 그대로 드러냅니다.
+
+[stem]
+++++
+\mathrm{Exp}(\boldsymbol{\omega} \Delta t) = \mathbf{I} + \boldsymbol{\omega}^{\wedge} \Delta t + \frac{1}{2}(\boldsymbol{\omega}^{\wedge} \Delta t)^2 + \cdots
+++++
+
+위 식들을 비교해 보면 다음 두 사실을 알 수 있습니다.
+
+1. <<eq-so3-discrete>>은 <<eq-so3-sol>>의 이산 시간 형태입니다.
+2. <<eq-so3-linear-approx>>는 <<eq-so3-discrete>>의 선형 근사입니다.
+
+이 두 묶음의 수식은 각속도를 다룰 때 매우 유용하며, 앞으로의 논의에서도 계속 사용됩니다.
+
+==== 쿼터니언 관점에서의 운동학
+
+이제 회전을 쿼터니언으로 표현할 때 운동학 방정식이 어떻게 달라지는지 살펴보겠습니다. 이는 똑같은 문제를 다른 시각에서 기술하는 것입니다. 이를 따져 보면 서로 다른 수학적 표현 사이의 연결고리를 확립할 수 있습니다. 쿼터니언에 의한 벡터 회전은 <<eq-quaternion-to-rotation-matrix-derive>>의 형태를 취하며, 쿼터니언 자체는 단위 제약 조건 latexmath:[\mathbf{q}\mathbf{q}^* = \mathbf{q}^*\mathbf{q} = \mathbf{1}]을 만족합니다. latexmath:[\mathrm{SO}(3)]의 경우와 마찬가지로 latexmath:[\mathbf{q}^*\mathbf{q} = \mathbf{1}]에서 출발해 양변을 시간으로 미분하면 다음을 얻습니다.
+
+[stem]
+++++
+\dot{\mathbf{q}}^* \mathbf{q} + \mathbf{q}^* \dot{\mathbf{q}} = \mathbf{0}
+++++
+
+따라서 다음이 성립합니다.
+
+[stem]
+++++
+\mathbf{q}^* \dot{\mathbf{q}} = -\dot{\mathbf{q}}^* \mathbf{q} = -(\mathbf{q}^* \dot{\mathbf{q}})^*
+++++
+
+그러므로 latexmath:[\mathbf{q}^*\dot{\mathbf{q}}]은 실수부가 0인 순허수 쿼터니언입니다. 순허수 쿼터니언을 latexmath:[\boldsymbol{\varpi} = [0, \underbrace{\omega_1, \omega_2, \omega_3}_{\boldsymbol{\omega}}\]^\top \in \mathcal{Q}]로 표기하면 다음을 얻습니다.
+
+[stem]
+++++
+\mathbf{q}^* \dot{\mathbf{q}} = \boldsymbol{\varpi}
+++++
+
+양변의 왼쪽에 latexmath:[\mathbf{q}]를 곱하면 다음과 같습니다.
+
+[[eq-quat-ode,쿼터니언 미분방정식]]
+[stem]
+++++
+\dot{\mathbf{q}} = \mathbf{q} \boldsymbol{\varpi}
+++++
+
+이 식은 <<eq-poisson>>과 매우 비슷합니다. latexmath:[\mathrm{SO}(3)]의 경우와 유추하여 시각 latexmath:[t] 근방에서 순간 각속도, 리 대수, 지수 사상, 로그 사상을 논의할 수 있습니다. 순간적인 변화에서는 latexmath:[\boldsymbol{\varpi}]를 상수로 취급할 수 있으므로 위 미분방정식의 해는 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{q}(t) = \mathbf{q}(t_0) \exp(\boldsymbol{\varpi} \Delta t)
+++++
+
+여기서 쿼터니언 지수 사상을 사용했습니다. 유도를 잠시 멈추고 일반적인 의미의 쿼터니언 지수 사상을 짚고 넘어가겠습니다.
+
+임의의 순허수 쿼터니언 latexmath:[\boldsymbol{\varpi} = [0, \boldsymbol{\omega}\]^\top \in \mathcal{Q}]에 대해 지수 사상은 다음과 같이 정의됩니다.
+
+[stem]
+++++
+\exp(\boldsymbol{\varpi}) = \sum_{k=0}^{\infty} \frac{1}{k!} \boldsymbol{\varpi}^k
+++++
+
+방향과 크기를 분리해 latexmath:[\boldsymbol{\varpi} = \mathbf{u}\theta]라 두겠습니다. 여기서 latexmath:[\theta]는 latexmath:[\boldsymbol{\varpi}]의 크기이고 latexmath:[\mathbf{u}]는 단위 순허수 쿼터니언입니다. latexmath:[\mathbf{u}]가 단위 순허수 쿼터니언이므로 다음 성질이 성립합니다.
+
+[stem]
+++++
+\mathbf{u}^2 = -\mathbf{1}, \qquad \mathbf{u}^3 = -\mathbf{u}
+++++
+
+이는 단위 허수의 거듭제곱 성질과 유사해 고차 항을 정리하는 데 활용할 수 있습니다. 이 성질을 이용하면 다음을 유도할 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\exp(\mathbf{u}\theta) &= 1 + \mathbf{u}\theta - \frac{1}{2!}\theta^2 - \frac{1}{3!}\theta^3 \mathbf{u} + \frac{1}{4!}\theta^4 + \cdots \\
+&= \underbrace{\left(1 - \frac{1}{2!}\theta^2 + \frac{1}{4!}\theta^4 - \cdots\right)}_{\cos\theta} + \underbrace{\left(\theta - \frac{1}{3!}\theta^3 + \frac{1}{5!}\theta^5 - \cdots\right)}_{\sin\theta}\mathbf{u} \\
+&= \cos\theta + \mathbf{u}\sin\theta
+\end{aligned}
+++++
+
+이 공식은 복소수의 오일러 공식과 매우 닮았으며 실제로 이를 쿼터니언으로 확장한 것입니다.
+
+[stem]
+++++
+\exp(i\theta) = \cos\theta + i\sin\theta
+++++
+
+순허수 쿼터니언 latexmath:[\boldsymbol{\varpi}]를 대입하면 다음을 얻습니다.
+
+[[eq-quat-exp,쿼터니언 지수 사상]]
+[stem]
+++++
+\exp(\boldsymbol{\varpi}) = [\cos\theta, \mathbf{u}\sin\theta]^\top
+++++
+
+게다가 latexmath:[\boldsymbol{\varpi}]가 순허수 쿼터니언이므로 다음이 성립합니다.
+
+[stem]
+++++
+\| \exp(\boldsymbol{\varpi}) \| = \cos^2\theta + \sin^2\theta \|\mathbf{u}\|^2 = 1
+++++
+
+따라서 순허수 쿼터니언에 대한 지수 사상의 결과는 단위 쿼터니언이며, 이는 단위 쿼터니언과 순허수 쿼터니언 사이의 사상 관계이기도 합니다. 또한 순허수 쿼터니언 latexmath:[\boldsymbol{\varpi}]를 쿼터니언 형태의 리 대수로 볼 수도 있습니다. 그렇다면 자연스럽게 한 가지 질문이 떠오릅니다. 쿼터니언 형태의 리 대수와 회전 벡터 형태의 리 대수 사이에는 어떤 관계가 있을까요?
+
+==== 쿼터니언 리 대수와 회전 벡터 간의 변환
+
+회전 행렬 latexmath:[\mathbf{R}]과 그 회전 벡터 latexmath:[\boldsymbol{\phi}]를 생각해 봅시다. 둘의 관계는 당연히 지수 사상으로 기술됩니다.
+
+[stem]
+++++
+\mathbf{R} = \mathrm{Exp}(\boldsymbol{\phi}) = \mathrm{Exp}(\theta \mathbf{n})
+++++
+
+여기서 latexmath:[\mathbf{n}]은 회전 벡터의 방향이고 latexmath:[\theta]는 크기입니다. 또한 같은 회전을 순허수 쿼터니언 latexmath:[\boldsymbol{\varpi} = [0, \boldsymbol{\omega}\]^\top]을 이용해 latexmath:[\mathbf{q} = \mathrm{Exp}(\boldsymbol{\varpi})]로도 표현할 수 있다고 가정하겠습니다. 이제 두 표현 사이의 변환 관계를 확인해 봅시다.
+
+<<eq-rotation-vector-to-quaternion>>으로부터 latexmath:[\mathbf{R}]에 대응하는 쿼터니언은 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{q} = \left[\cos\frac{\theta}{2},\; \mathbf{n}\sin\frac{\theta}{2}\right]^\top
+++++
+
+이를 <<eq-quat-exp>>과 비교해 보면 latexmath:[\boldsymbol{\varpi}]와 latexmath:[\boldsymbol{\phi}]의 관계가 한눈에 들어옵니다.
+
+[stem]
+++++
+\boldsymbol{\varpi} = \left[0, \frac{1}{2}\boldsymbol{\phi}\right]^\top, \qquad \text{또는} \qquad \boldsymbol{\omega} = \frac{1}{2}\boldsymbol{\phi}
+++++
+
+놀랍게도 쿼터니언으로 표현한 각속도가 latexmath:[\mathrm{SO}(3)] 리 대수의 정확히 절반이라는 사실을 발견했습니다! 쿼터니언으로 벡터를 회전할 때 대응하는 성분을 두 번 곱해야 하기 때문입니다. 이 '절반' 관계 때문에 쿼터니언에 대응하는 리 대수는 latexmath:[\mathfrak{so}(3)]와 약간 다릅니다. 유도와 표기의 연속성을 유지하기 위해 통일된 latexmath:[\mathrm{Exp}] 관계로 두 정의를 묶어 정리하겠습니다. 요약하자면 3차원 순간 각속도(또는 최적화 함수의 갱신량) latexmath:[\boldsymbol{\omega} \in \mathbb{R}^3]에 대해 latexmath:[\mathrm{SO}(3)] 위의 운동학 형태는 다음과 같이 정의합니다.
+
+[[eq-rot-kinematics,회전 행렬 운동학 방정식]]
+[stem]
+++++
+\dot{\mathbf{R}} = \mathbf{R} \boldsymbol{\omega}^{\wedge}
+++++
+
+이에 대응하는 지수 사상은 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{R} = \mathrm{Exp}(\boldsymbol{\omega}) = \exp(\boldsymbol{\omega}^{\wedge})
+++++
+
+반면 이 양이 순허수 쿼터니언의 갱신량(주로 최적화 문제를 풀어 얻은 값)이라면 대응하는 쿼터니언은 그 절반만 갱신해야 합니다. <<eq-quat-ode>>의 정의에 따라 쿼터니언 운동학 방정식과 지수 사상을 다음과 같이 쓸 수 있습니다.
+
+[[eq-quat-kinematics,쿼터니언 운동학 방정식]]
+[stem]
+++++
+\dot{\mathbf{q}} = \frac{1}{2} \mathbf{q} [0, \boldsymbol{\omega}]^\top
+++++
+
+이는 흔히 다음과 같이 줄여 씁니다 footnote:[여기서 latexmath:[\boldsymbol{\omega}]의 의미가 바뀌었음에 주의하십시오. 앞 식에서는 3차원 벡터였지만, 다음 식에서는 순허수 쿼터니언을 뜻합니다.].
+
+[stem]
+++++
+\dot{\mathbf{q}} = \frac{1}{2} \mathbf{q} \boldsymbol{\omega}
+++++
+
+여기 붙은 계수 latexmath:[1/2]는 latexmath:[\mathrm{SO}(3)]에서의 각속도 정의와 쿼터니언 각속도를 통일하기 위한 것이므로 <<eq-quat-ode>>과는 다릅니다. 또한 이 식은 latexmath:[\mathbf{q}]에 3차원 벡터 latexmath:[\boldsymbol{\omega}]를 직접 곱하는 것이 아니라, 먼저 순허수 쿼터니언으로 바꾼 뒤 곱한다는 의미를 내포하고 있습니다.
+
+쿼터니언 지수 사상도 비슷하게 적을 수 있습니다.
+
+[stem]
+++++
+\mathbf{q} = \exp\!\left(\frac{1}{2}[0, \boldsymbol{\omega}]^\top\right) \triangleq \mathrm{Exp}(\boldsymbol{\omega})
+++++
+
+만약 latexmath:[\boldsymbol{\omega}]가 아주 작다면 latexmath:[\cos(\theta/2) \approx 1], latexmath:[\mathbf{n}\sin(\theta/2) \approx \mathbf{n}\frac{\theta}{2}]이므로 지수 사상은 다음과 같이 단순화됩니다.
+
+[stem]
+++++
+\mathrm{Exp}(\boldsymbol{\omega}) \approx \left[1, \frac{1}{2}\boldsymbol{\omega}\right]^\top
+++++
+
+따라서 쿼터니언 갱신 공식도 다음과 같이 간략화할 수 있습니다 footnote:[이 식에서는 latexmath:[\boldsymbol{\omega}]의 정의를 바꿀 필요가 없으며 여전히 3차원 벡터입니다.].
+
+[[eq-quat-update-approx,쿼터니언 근사 갱신식]]
+[stem]
+++++
+\mathbf{q} \mathrm{Exp}(\boldsymbol{\omega}) \approx \mathbf{q} \left[1, \frac{1}{2}\boldsymbol{\omega}\right]^\top
+++++
+
+다만 latexmath:[\mathrm{SO}(3)] 위의 갱신식과 비교할 때 이 식에는 큰 단점이 하나 있습니다. 오른쪽 쿼터니언이 엄밀한 단위 쿼터니언이 아니기 때문에 장기간 반복해서 갱신하면 반드시 다시 정규화해야 한다는 점입니다<<Sola2017>>. 회전 행렬에서는 latexmath:[\mathrm{Exp}(\boldsymbol{\omega})]가 항상 회전 행렬이므로 이런 문제가 생기지 않습니다.
+
+지금까지 latexmath:[\mathrm{SO}(3)]과 쿼터니언의 관점에서 운동학을 살펴보고 두 표현 사이의 변환 관계를 유도했습니다. 이 관계 덕분에 차량의 운동 방정식을 세우거나 최적화 문제의 야코비 행렬을 계산할 때 회전 행렬과 쿼터니언 중 무엇을 쓰더라도 계수 latexmath:[1/2]만 기억하면 됩니다. 심지어 둘을 섞어 써도 무방하며, 변수를 갱신할 때 쿼터니언만 절반으로 갱신한다는 점만 잊지 않으면 됩니다.
+
+이 외에도 리 대수 latexmath:[\mathfrak{so}(3)] 차원에서 운동학을 다룰 수 있으며, 병진 부분은 독립적인 3차원 변수로 보거나 latexmath:[\mathrm{SE}(3)] 안에 함께 묶어 다룰 수도 있습니다. 실제로 이 표현들은 본질적인 차이 없이 서로 바꿀 수 있으나 연산의 편리성에는 차이가 있을 수 있습니다. 이번 절에서는 다른 몇 가지 표현을 소개하되, 이후 장들에서는 그중 한 가지만 집중적으로 다루겠습니다.
+
+==== 그 밖의 운동학 표현
+
+===== latexmath:[\mathfrak{so}(3)] 위의 운동학
+
+수학 기호에 물리적 의미를 부여하기 위해 앞으로는 각속도를 latexmath:[\boldsymbol{\omega}]로, 회전 벡터를 latexmath:[\boldsymbol{\phi}]로 표기하겠습니다. 로드리게스 공식에 의해 latexmath:[\mathbf{R} = \mathrm{Exp}(\boldsymbol{\phi})]입니다. 이제 latexmath:[\boldsymbol{\phi}]의 시간 미분과 순간 각속도 latexmath:[\boldsymbol{\omega}] 사이의 관계를 살펴봅시다.
+
+BCH 공식은 리 군과 리 대수의 증분 사이의 관계를 알려줍니다. 시각 latex:[t]에서 latex:[t + \Delta t]로 가는 동안 latexmath:[\mathfrak{so}(3)]에서 latexmath:[\boldsymbol{\phi}(t)]가 latexmath:[\boldsymbol{\phi}(t) + \Delta \boldsymbol{\phi}]로 변하고, 동시에 latexmath:[\mathrm{SO}(3)]에서 latexmath:[\mathbf{R}]이 latexmath:[\mathbf{R} \cdot \Delta \mathbf{R}]로 변한다고 가정하면, BCH 근사에 따라 다음이 성립합니다.
+
+[stem]
+++++
+\Delta \mathbf{R} = \mathrm{Exp}(\mathbf{J}_r \Delta \boldsymbol{\phi})
+++++
+
+latexmath:[\mathrm{SO}(3)] 차원에서는 각속도의 정의에 따라 latexmath:[\dot{\mathbf{R}} = \mathbf{R}\boldsymbol{\omega}^{\wedge}]이므로 다음과 같이 전개할 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{R}\boldsymbol{\omega}^{\wedge} &= \dot{\mathbf{R}} = \lim_{\Delta t \to 0} \frac{\mathbf{R}(t + \Delta t) - \mathbf{R}(t)}{\Delta t} \\
+&\approx \lim_{\Delta t \to 0} \frac{\mathbf{R}(t)\mathrm{Exp}(\mathbf{J}_r \Delta \boldsymbol{\phi}) - \mathbf{R}(t)}{\Delta t} \\
+&\approx \lim_{\Delta t \to 0} \frac{\mathbf{R}(t)\!\left(\mathrm{Exp}(\mathbf{J}_r \Delta \boldsymbol{\phi}) - \mathbf{I}\right)}{\Delta t} = \mathbf{R}(\mathbf{J}_r \dot{\boldsymbol{\phi}})^{\wedge}
+\end{aligned}
+++++
+
+마지막 등호에는 latexmath:[\mathrm{Exp}] 함수의 테일러 전개가 사용되었습니다. 양변을 비교하면 다음을 쉽게 얻을 수 있습니다.
+
+[stem]
+++++
+\boldsymbol{\omega} = \mathbf{J}_r \dot{\boldsymbol{\phi}}
+++++
+
+또는,
+
+[stem]
+++++
+\dot{\boldsymbol{\phi}} = \mathbf{J}_r^{-1} \boldsymbol{\omega}
+++++
+
+이는 latexmath:[\mathfrak{so}(3)] 위의 시간 미분과 latexmath:[\mathrm{SO}(3)] 위의 순간 각속도 사이의 관계를 보여줍니다. 원리상 이 양을 써서 이후의 필터나 최적화기를 유도할 수도 있지만, 물리적 의미가 latexmath:[\boldsymbol{\omega}]만큼 직관적이지 않아 실제로 이 방식을 선택하는 경우는 매우 드뭅니다.
+
+===== latexmath:[\mathrm{SO}(3) + \mathbf{t}] 위의 운동학
+
+여기에 선속도를 함께 포함시켜 latexmath:[\mathbf{v} = \dot{\mathbf{t}}]라고 두면, 시스템의 운동학 방정식은 다음과 같이 쓸 수 있습니다.
+
+[stem]
+++++
+\dot{\mathbf{R}} = \mathbf{R}\boldsymbol{\omega}^{\wedge}, \qquad \dot{\mathbf{t}} = \mathbf{v}
+++++
+
+이 접근법은 가장 단순하고 직관적이어서 가장 널리 채택됩니다.
+
+===== latexmath:[\mathrm{SE}(3)] 위의 운동학
+
+latexmath:[\mathrm{SE}(3)] 위에서도 운동학을 유도하고 이를 latexmath:[\mathrm{SO}(3)]의 지수 사상과 일치시킬 수 있습니다. 다만 선속도 부분에 약간의 조정이 필요합니다. 변환 행렬을 다음과 같이 두면,
+
+[stem]
+++++
+\mathbf{T} =
+\begin{bmatrix}
+\mathbf{R} & \mathbf{t} \\
+\mathbf{0}^\top & 1
+\end{bmatrix} \in \mathrm{SE}(3)
+++++
+
+시간 미분은 다음과 같습니다.
+
+[stem]
+++++
+\dot{\mathbf{T}} =
+\begin{bmatrix}
+\dot{\mathbf{R}} & \dot{\mathbf{t}} \\
+\mathbf{0}^\top & 0
+\end{bmatrix}
+=
+\begin{bmatrix}
+\mathbf{R}\boldsymbol{\omega}^{\wedge} & \mathbf{v} \\
+\mathbf{0}^\top & 0
+\end{bmatrix}
+++++
+
+예를 들어 우곱셈 모델에서 latexmath:[\mathrm{SE}(3)] 운동학을 latexmath:[\dot{\mathbf{T}} = \mathbf{T}\boldsymbol{\xi}^{\wedge}] 형태 footnote:[latexmath:[\mathrm{SE}(3)] 위의 latexmath:[{}^{\wedge}] 기호는 latexmath:[\boldsymbol{\xi}^{\wedge} = \begin{bmatrix} \boldsymbol{\phi}^{\wedge} & \boldsymbol{\rho} \\ \mathbf{0}^\top & 0 \end{bmatrix} \in \mathbb{R}^{4 \times 4}]로 정의합니다. 여기서 latexmath:[\boldsymbol{\phi}]는 회전 부분, latexmath:[\boldsymbol{\rho}]는 병진 부분입니다. (원문 각주의 latexmath:[\boldsymbol{\rho}^{\wedge}]는 오탈자이므로 바로잡았습니다.)]로 얻고 싶다고 합시다. latexmath:[\boldsymbol{\xi} = [\boldsymbol{\rho}, \boldsymbol{\phi}\]^\top]으로 두면 다음과 같습니다.
+
+[stem]
+++++
+\begin{bmatrix}
+\mathbf{R}\boldsymbol{\omega}^{\wedge} & \mathbf{v} \\
+\mathbf{0}^\top & 0
+\end{bmatrix}
+= \mathbf{T}
+\begin{bmatrix}
+\boldsymbol{\phi}^{\wedge} & \boldsymbol{\rho} \\
+\mathbf{0}^\top & 0
+\end{bmatrix}
+++++
+
+이를 풀면 어렵지 않게 다음을 유도할 수 있습니다.
+
+[stem]
+++++
+\boldsymbol{\phi} = \boldsymbol{\omega}, \qquad \boldsymbol{\rho} = \mathbf{R}^\top \mathbf{v}
+++++
+
+따라서 latexmath:[\boldsymbol{\xi} = [\mathbf{R}^\top \mathbf{v}, \boldsymbol{\omega}\]^\top]으로 정의하면 latexmath:[\mathrm{SE}(3)] 위의 운동학을 다음처럼 얻을 수 있습니다.
+
+[stem]
+++++
+\dot{\mathbf{T}} = \mathbf{T} \boldsymbol{\xi}^{\wedge}
+++++
+
+===== latexmath:[\mathfrak{se}(3)] 위의 운동학
+
+리 대수를 latexmath:[\boldsymbol{\varphi}]라고 합시다. latexmath:[\boldsymbol{\varphi}]의 운동학을 유도할 때도 <<sec-so3-kinematics>>과 동일한 접근법을 사용합니다. BCH 근사에 따르면 latexmath:[\boldsymbol{\varphi}]가 latexmath:[\Delta \boldsymbol{\varphi}]만큼 증가할 때 latexmath:[\mathbf{T}]의 오른쪽에 latexmath:[\Delta \mathbf{T}]가 곱해집니다. 앞과 유사하게 전개하면 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{T}} &= \mathbf{T}\boldsymbol{\xi}^{\wedge} = \lim_{\Delta t \to 0} \frac{\mathbf{T}(t)\mathrm{Exp}(\boldsymbol{\mathcal{J}}_r \Delta \boldsymbol{\varphi}) - \mathbf{T}(t)}{\Delta t} \\
+&= \mathbf{T}(\boldsymbol{\mathcal{J}}_r \dot{\boldsymbol{\varphi}})^{\wedge}
+\end{aligned}
+++++
+
+중간 단계를 일부 생략하면 최종적으로 다음을 얻습니다.
+
+[stem]
+++++
+\dot{\boldsymbol{\varphi}} = \boldsymbol{\mathcal{J}}_r^{-1} \boldsymbol{\xi}
+++++
+
+이 식 역시 리 대수 위의 운동학을 기술하는 데 쓸 수 있습니다. 그러나 지금까지 살펴본 표현 가운데 실제 물리적 의미에 곧바로 대응하는 것은 latexmath:[\mathrm{SO}(3) + \mathbf{t}] 표현뿐이며, 나머지 표현들은 일정한 변환을 거쳐야 합니다. 수많은 논문이 가장 단순한 운동학 표현, 즉 회전과 병진의 조합을 기본으로 사용합니다. 실무에서도 이론에 불필요한 복잡성을 끌어들일 필요가 없으므로, 이 책에서는 **기본적으로 회전과 병진 기반의 운동학을 사용**하겠습니다. 다만 회전 표현 자체는 갱신량만 맞추면 latexmath:[\mathrm{SO}(3)]과 쿼터니언 중 어느 것이든 자유롭게 쓸 수 있습니다.
+
+==== 선속도와 가속도
+
+이제 서로 다른 좌표계 사이에서 선속도와 가속도가 어떻게 변환되는지 살펴보겠습니다. 논의를 단순화하기 위해 두 좌표계 사이에 **회전 관계만** 존재하는 경우를 고려하겠습니다.
+
+좌표계 1과 2가 있다고 합시다. 어떤 벡터 latexmath:[\mathbf{p}]의 두 좌표계에서의 좌표가 각각 latexmath:[\mathbf{p}_1, \mathbf{p}_2]라면 당연히 latexmath:[\mathbf{p}_1 = \mathbf{R}_{12}\mathbf{p}_2]라는 단순한 기하학적 관계가 성립합니다.
+
+이제 latexmath:[\mathbf{p}]가 시간에 따라 변하고 동시에 두 좌표계 사이에도 회전이 일어나는 상황을 생각해 봅시다. 여기서 독자 여러분께 강조하고 싶은 점이 있습니다. **두 좌표계에서 본 latexmath:[\mathbf{p}]의 속도 벡터는 서로 다릅니다.** 즉, 동일한 속도 벡터를 다른 좌표계로 표현한 것이 아닙니다. 이유를 확인해 봅시다.
+
+위 식의 양변을 시간으로 미분하면 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{p}}_1 &= \dot{\mathbf{R}}_{12}\mathbf{p}_2 + \mathbf{R}_{12}\dot{\mathbf{p}}_2 \\
+&= \mathbf{R}_{12}\boldsymbol{\omega}^{\wedge}\mathbf{p}_2 + \mathbf{R}_{12}\dot{\mathbf{p}}_2 \\
+&= \mathbf{R}_{12}(\boldsymbol{\omega}^{\wedge}\mathbf{p}_2 + \dot{\mathbf{p}}_2)
+\end{aligned}
+++++
+
+관례적으로 latexmath:[\dot{\mathbf{p}}_1 = \mathbf{v}_1], latexmath:[\dot{\mathbf{p}}_2 = \mathbf{v}_2]라고 표기하면 두 선속도 사이의 변환식을 얻습니다.
+
+[[eq-vel-transform,선속도 변환식]]
+[stem]
+++++
+\mathbf{v}_1 = \mathbf{R}_{12}(\boldsymbol{\omega}^{\wedge}\mathbf{p}_2 + \mathbf{v}_2)
+++++
+
+보시다시피 두 속도 벡터 사이에는 각속도가 개입하는 관계가 존재합니다. 이 경우 우리는 **같은 속도 벡터의 서로 다른 좌표 표현**을 말하는 것이 아니라, **서로 다른 두 좌표계에서 정의된 속도 벡터 간의 변환**을 말하고 있습니다.
+
+위 식을 한 번 더 시간으로 미분하면 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{v}}_1 &= \dot{\mathbf{R}}_{12}(\boldsymbol{\omega}^{\wedge}\mathbf{p}_2 + \mathbf{v}_2) + \mathbf{R}_{12}(\dot{\boldsymbol{\omega}}^{\wedge}\mathbf{p}_2 + \boldsymbol{\omega}^{\wedge}\dot{\mathbf{p}}_2 + \dot{\mathbf{v}}_2) \\
+&= \mathbf{R}_{12}(\boldsymbol{\omega}^{\wedge}\boldsymbol{\omega}^{\wedge}\mathbf{p}_2 + \boldsymbol{\omega}^{\wedge}\mathbf{v}_2 + \dot{\boldsymbol{\omega}}^{\wedge}\mathbf{p}_2 + \boldsymbol{\omega}^{\wedge}\dot{\mathbf{p}}_2 + \dot{\mathbf{v}}_2) \\
+&= \mathbf{R}_{12}(\dot{\mathbf{v}}_2 + 2\boldsymbol{\omega}^{\wedge}\mathbf{v}_2 + \dot{\boldsymbol{\omega}}^{\wedge}\mathbf{p}_2 + \boldsymbol{\omega}^{\wedge}\boldsymbol{\omega}^{\wedge}\mathbf{p}_2)
+\end{aligned}
+++++
+
+latexmath:[\mathbf{a}_1 = \dot{\mathbf{v}}_1], latexmath:[\mathbf{a}_2 = \dot{\mathbf{v}}_2]로 정의하면 다음과 같이 쓸 수 있습니다.
+
+[stem]
+++++
+\mathbf{a}_1 = \mathbf{R}_{12} \left( \underbrace{\mathbf{a}_2}_{\text{가속도}} + \underbrace{2\boldsymbol{\omega}^{\wedge}\mathbf{v}_2}_{\text{코리올리 가속도}} + \underbrace{\dot{\boldsymbol{\omega}}^{\wedge}\mathbf{p}_2}_{\text{각가속도 항}} + \underbrace{\boldsymbol{\omega}^{\wedge}\boldsymbol{\omega}^{\wedge}\mathbf{p}_2}_{\text{구심 가속도}} \right)
+++++
+
+이 식은 두 좌표계에서의 가속도 사이의 변환 관계를 보여줍니다. 두 좌표계 자체의 운동 관계 때문에 가속도 변환은 속도 변환보다 훨씬 복잡하며, 각속도와 각가속도를 모두 고려해야 합니다. 다행히 각 항에는 고유한 명칭이 붙어 있어 기억하기 쉽습니다. 또한 실제 처리 과정에서는 센서가 이산 값만 측정할 수 있으므로 정밀도 요구가 낮은 응용에서는 뒤의 세 항을 무시하고 가장 단순한 변환 관계만 남기기도 합니다.
+
+한편 실제 차량에서는 대개 좌표계 1과 2를 각각 세계 좌표계와 차체 좌표계로 둡니다. 차체 좌표계 안에서 움직이는 어떤 점을 생각하면, 차체 좌표계에서의 선속도와 세계 좌표계에서의 선속도는 서로 다른 벡터이며 차량의 회전과 관련되어 <<eq-vel-transform>>을 만족합니다. 하지만 실제로 차체 안에서 움직이는 점을 논의하는 일은 드뭅니다. 훨씬 더 자주 논의하는 것은 **차량 자체의 속도**, 즉 세계 좌표계에서 바라본 차체 원점의 속도입니다(차체 좌표계에서 차체 원점의 속도는 항상 0이므로 실용적 의미가 없습니다). 이 속도는 세계 좌표계에서 정의되며 latexmath:[\mathbf{v}_w]로 표기합니다. 이 벡터의 왼쪽에 latexmath:[\mathbf{R}_{bw}]를 곱해 차체 좌표계로 변환한 것을 latexmath:[\mathbf{v}_b]라고 씁니다. 우리는 latexmath:[\mathbf{v}_b]를 **차체 속도(body velocity)**라고 부르며, 이는 본질적으로 세계 좌표계의 속도 벡터를 차체 좌표계로 좌표 변환한 결과입니다. 차속 센서나 휠 속도 센서 등으로 측정하는 값이 바로 이것입니다. 이 변환 관계는 <<eq-vel-transform>>과는 다르다는 점에 유의하십시오. 하나는 서로 다른 두 벡터 사이의 관계이고, 다른 하나는 동일한 벡터의 좌표 변환 관계입니다. 둘의 차이를 꼭 구분하시기 바랍니다.
+
+==== 섭동과 야코비 행렬
+
+리 군(회전 행렬이든 쿼터니언이든)에 왼쪽 또는 오른쪽으로 증분을 곱하면, 대응하는 증분이 리 대수에도 존재합니다. BCH 공식 덕분에 1차 선형 근사 관점에서 이 두 증분 사이에는 야코비 행렬이 존재합니다. 당연히 이 야코비 행렬은 표현 방식이나 증분 정의에 따라 달라집니다. 아래에서는 가능한 선택지와 정의 방식을 논의하고, 야코비 행렬을 계산하는 대표적인 방법을 소개하겠습니다.
+
+회전이나 변환이 포함된 함수를 미분하고 싶을 때, 이 미분은 벡터 차원(즉 latexmath:[\mathfrak{so}(3)]와 latexmath:[\mathfrak{se}(3)])에서 정의할 수도 있고, **섭동(perturbation)** 차원에서 정의할 수도 있습니다. 섭동 모델이란 원래의 latexmath:[\mathbf{R}, \mathbf{T}, \mathbf{q}]의 왼쪽이나 오른쪽에 작은 섭동을 곱한 뒤 그 섭동에 대해 미분하는 방식입니다. 대다수 경우 섭동에 대해 미분하는 편이 훨씬 간결하고 명확합니다. 아래에서는 회전 행렬과 쿼터니언을 각각 섭동할 때 수식이 어떻게 다른지 살펴보겠습니다.
+
+===== 예제: 벡터의 회전
+
+벡터 latexmath:[\mathbf{a}]를 회전시키는 경우를 생각해 봅시다. 회전은 회전 행렬 latexmath:[\mathbf{R}]이나 쿼터니언 latexmath:[\mathbf{q}]로 표현할 수 있으므로, 회전된 벡터는 행렬 곱셈에서는 latexmath:[\mathbf{R}\mathbf{a}], 쿼터니언 곱셈에서는 latexmath:[\mathbf{q}\mathbf{a}\mathbf{q}^*]으로 쓸 수 있습니다.
+
+먼저 latexmath:[\mathbf{a}] 자체에 대한 미분은 자명하므로 footnote:[별도의 변환 절차 없이 표준 행렬 미분 규칙으로 곧바로 계산할 수 있음을 뜻합니다.] 더 설명할 필요가 없습니다 footnote:[수식의 간결함을 위해 분모의 전치 기호는 생략합니다.].
+
+[stem]
+++++
+\frac{\partial \mathbf{R}\mathbf{a}}{\partial \mathbf{a}} = \frac{\partial (\mathbf{q}\mathbf{a}\mathbf{q}^*)}{\partial \mathbf{a}} = \mathbf{R}
+++++
+
+latexmath:[\mathbf{R}]이나 latexmath:[\mathbf{q}]에 대한 미분은 정의 방식에 따라 달라집니다. 일반적으로 latexmath:[\mathbf{q}]의 네 성분 자체나 latexmath:[\mathbf{R}]에 대응하는 리 대수로 미분할 수도 있지만, 섭동 모델을 쓰면 야코비 행렬이 훨씬 간단해집니다. 게다가 섭동 모델에는 좌섭동(left perturbation)과 우섭동(right perturbation)이 있으며, latexmath:[\mathbf{R}]과 latexmath:[\mathbf{q}]에 대해서도 정의 방식이 달라질 수 있습니다. 이 책에서는 앞서 각속도를 도입할 때 우곱셈(우섭동) 방식을 사용했으므로 여기서도 latexmath:[\mathbf{R}]에 대한 우섭동을 고려하겠습니다 footnote:[좌섭동과 우섭동 사이에 본질적인 차이는 없습니다. 다만 서로 다른 좌표계에서 속도나 가속도를 표현하는 형태가 달라질 수 있습니다. 이 책은 앞서 정한 규약에 따라 주로 latexmath:[wb] 순서로 변환 관계를 표현합니다. 이 경우 각속도, 속도 등의 기호가 실제 센서 측정값과 일치하게 되므로, 이에 맞추어 유도 과정에서도 우섭동 모델을 사용합니다. 지금 당장 그 이유가 와닿지 않더라도 이후 장을 읽으며 다시 생각해 보시기 바랍니다.]. 섭동량을 latexmath:[\boldsymbol{\phi}]라 두면 다음과 같습니다 footnote:[좌변은 latexmath:[\frac{\partial \mathbf{R}\mathbf{a}}{\partial \mathbf{R}}] 또는 latexmath:[\frac{\partial \mathbf{R}\mathbf{a}}{\partial \boldsymbol{\phi}}]로 표기할 수 있습니다.].
+
+[stem]
+++++
+\begin{aligned}
+\frac{\partial \mathbf{R}\mathbf{a}}{\partial \mathbf{R}} &= \lim_{\boldsymbol{\phi} \to \mathbf{0}} \frac{\mathbf{R}\mathrm{Exp}(\boldsymbol{\phi})\mathbf{a} - \mathbf{R}\mathbf{a}}{\boldsymbol{\phi}} \\
+&= \lim_{\boldsymbol{\phi} \to \mathbf{0}} \frac{\mathbf{R}(\mathbf{I} + \boldsymbol{\phi}^{\wedge})\mathbf{a} - \mathbf{R}\mathbf{a}}{\boldsymbol{\phi}} = -\mathbf{R}\mathbf{a}^{\wedge}
+\end{aligned}
+++++
+
+마찬가지로 쿼터니언 자체에 대해 미분하는 것도 불가능하지는 않지만 꽤 번거롭습니다. 참고문헌 <<Sola2017>>은 상세한 유도 없이 latexmath:[\mathbf{q}]에 대한 편미분 결과를 제시하고 있습니다. latexmath:[\mathbf{q} = [w, \mathbf{v}\]^\top]이라고 하면 실수부와 허수부에 대한 편미분은 다음과 같습니다.
+
+[stem]
+++++
+\frac{\partial \mathbf{q}\mathbf{a}\mathbf{q}^*}{\partial \mathbf{q}} = 2 \left[ w\mathbf{a} + \mathbf{v}^{\wedge}\mathbf{a},\;\; \mathbf{v}^\top \mathbf{a} \mathbf{I}_3 + \mathbf{v}\mathbf{a}^\top - \mathbf{a}\mathbf{v}^\top - w\mathbf{a}^{\wedge} \right] \in \mathbb{R}^{3 \times 4}
+++++
+
+분명 지나치게 복잡합니다. 하지만 latexmath:[\mathbf{q}]를 섭동하면 사정이 달라집니다. 섭동량을 latexmath:[\boldsymbol{\omega} \in \mathbb{R}^3]이라 두고, latexmath:[\mathrm{SO}(3)]과 일관성을 맞추기 위해 latexmath:[\mathbf{q}]의 오른쪽에 latexmath:[\left[1, \frac{1}{2}\boldsymbol{\omega}\right\]^\top]을 곱하면(원문에는 latexmath:[\frac{1}{2}[1, \boldsymbol{\omega}\]^\top]로 표기되어 있으나 이는 <<eq-quat-update-approx>>의 단위 근사 형태를 뜻함), 회전 행렬 위에서 섭동의 크기는 여전히 똑같으므로 야코비 행렬도 동일하게 얻어집니다.
+
+[stem]
+++++
+\frac{\partial \mathbf{R}\mathbf{a}}{\partial \boldsymbol{\omega}} = -\mathbf{R}\mathbf{a}^{\wedge}
+++++
+
+이 예제가 말해주는 핵심은 분명합니다. 실제 연산에서 latexmath:[\mathbf{q}]로 회전하든 latexmath:[\mathbf{R}]로 회전하든 **동일한 야코비 행렬을 사용할 수 있습니다**. 섭동량을 최적화 변수로 삼는다면 두 표현 방식마다 야코비 행렬을 따로 유도할 필요 없이 **변수를 갱신할 때만 표현에 맞게 갱신**하면 됩니다.
+
+===== 예제: 회전의 합성
+
+이제 회전의 합성을 고려해 봅시다. latexmath:[\mathrm{Log}(\mathbf{R}_1 \mathbf{R}_2)]의 latexmath:[\mathbf{R}_1]에 대한 미분을 구하려고 합니다. 텐서를 도입하지 않는 한 행렬을 행렬로 미분할 수는 없으므로 latexmath:[\mathbf{R}_1 \mathbf{R}_2] 자체를 latexmath:[\mathbf{R}_1]이나 latexmath:[\mathbf{R}_2]로 직접 미분할 수는 없습니다. 따라서 벡터 대 벡터 미분이 되도록 latexmath:[\mathrm{Log}] 연산자를 씌워야 합니다.
+
+latexmath:[\mathbf{R}_1]을 섭동하면 다음과 같이 유도할 수 있습니다.
+
+[[eq-log-r1r2-r1,회전 합성 미분(R1)]]
+[stem]
+++++
+\begin{aligned}
+\frac{\partial \mathrm{Log}(\mathbf{R}_1 \mathbf{R}_2)}{\partial \mathbf{R}_1} &= \lim_{\boldsymbol{\phi} \to \mathbf{0}} \frac{\mathrm{Log}\!\left(\mathbf{R}_1 \mathrm{Exp}(\boldsymbol{\phi}) \mathbf{R}_2\right) - \mathrm{Log}(\mathbf{R}_1 \mathbf{R}_2)}{\boldsymbol{\phi}} \\
+&= \lim_{\boldsymbol{\phi} \to \mathbf{0}} \frac{\mathrm{Log}\!\left(\mathbf{R}_1 \mathbf{R}_2 \mathrm{Exp}(\mathbf{R}_2^\top \boldsymbol{\phi})\right) - \mathrm{Log}(\mathbf{R}_1 \mathbf{R}_2)}{\boldsymbol{\phi}} \\
+&= \mathbf{J}_r^{-1}\!\left(\mathrm{Log}(\mathbf{R}_1 \mathbf{R}_2)\right) \mathbf{R}_2^\top
+\end{aligned}
+++++
+
+여기서 둘째 줄은 latexmath:[\mathrm{SO}(3)]의 수반(adjoint) 성질을 사용했습니다.
+
+[stem]
+++++
+\mathbf{R}^\top \mathrm{Exp}(\boldsymbol{\phi}) \mathbf{R} = \mathrm{Exp}(\mathbf{R}^\top \boldsymbol{\phi})
+++++
+
+셋째 줄은 BCH 공식의 1차 근사를 사용했습니다.
+
+[stem]
+++++
+\mathrm{Log}\!\left(\mathbf{R}_1 \mathbf{R}_2 \mathrm{Exp}(\mathbf{R}_2^\top \boldsymbol{\phi})\right) \approx \mathrm{Log}(\mathbf{R}_1 \mathbf{R}_2) + \mathbf{J}_r^{-1}(\mathbf{R}_1 \mathbf{R}_2) \mathrm{Log}\!\left(\mathrm{Exp}(\mathbf{R}_2^\top \boldsymbol{\phi})\right)
+++++
+
+마찬가지로 latexmath:[\mathbf{R}_2]를 섭동하면 다음을 얻습니다.
+
+[[eq-log-r1r2-r2,회전 합성 미분(R2)]]
+[stem]
+++++
+\frac{\partial \mathrm{Log}(\mathbf{R}_1 \mathbf{R}_2)}{\partial \mathbf{R}_2} = \mathbf{J}_r^{-1}\!\left(\mathrm{Log}(\mathbf{R}_1 \mathbf{R}_2)\right)
+++++
+
+<<eq-log-r1r2-r1>>과 <<eq-log-r1r2-r2>>은 앞으로 등장할 수많은 복잡한 함수 미분의 기초가 되므로 반드시 숙지해 두어야 합니다. 실제 응용에서는 회전 행렬과 다른 행렬·벡터의 합성이 흔히 나타나는데, 대부분의 합성 공식은 이 두 식으로부터 유도할 수 있습니다.
+
+[[sec-motion-example]]
+=== 운동학 예제: 원운동
+
+이제 실제 예제를 통해 쿼터니언과 회전 행렬로 각속도를 다룰 때의 차이를 확인해 보겠습니다.
+
+자동차를 운전할 때 일정한 속도를 유지하고 운전대를 특정 각도로 고정하면 차량은 원 궤적을 그리며 달립니다. 그렇다면 이를 프로그램으로 어떻게 시뮬레이션할 수 있을까요?
+
+분명 이 차량은 일정한 각속도를 갖습니다. **전방-좌측-상방** 좌표계를 가정하면 차량의 각속도 벡터 latexmath:[\boldsymbol{\omega}]는 latexmath:[Z]축 방향을 향합니다. 또한 앞에서 말한 **등속 주행**이란 차체 좌표계에서 속도 벡터가 앞쪽으로 고정되어 latexmath:[\mathbf{v}_b = [v_x, 0, 0\]^\top]임을 뜻합니다. 물론 차량이 동시에 회전하고 있으므로 세계 좌표계에서의 속도는 latexmath:[X]축 방향만이 아닙니다. 이제 이 차량의 운동을 시뮬레이션하는 프로그램을 구현해 봅시다. 회전을 처리할 때 회전 행렬 방식과 쿼터니언 방식을 모두 사용하겠습니다.
+
+.src/ch2/motion.cc
+[source,cpp]
+----
+#include <gflags/gflags.h>
+#include <glog/logging.h>
+
+#include "common/eigen_types.h"
+#include "common/math_utils.h"
+#include "tools/ui/pangolin_window.h"
+
+/// This program demonstrates a vehicle undergoing circular motion
+/// Angular velocity and linear velocity of the vehicle can be set in flags
+
+DEFINE_double(angular_velocity, 10.0, "Angular velocity in degrees per second");
+DEFINE_double(linear_velocity, 5.0, "Linear velocity of the vehicle in m/s");
+DEFINE_bool(use_quaternion, false, "Whether to use quaternion calculations");
+
+int main(int argc, char** argv) {
+    google::InitGoogleLogging(argv[0]);
+    FLAGS_stderrthreshold = google::INFO;
+    FLAGS_colorlogtostderr = true;
+    google::ParseCommandLineFlags(&argc, &argv, true);
+
+    /// Visualization
+    sad::ui::PangolinWindow ui;
+    if (ui.Init() == false) {
+        return -1;
+    }
+
+    double angular_velocity_rad = FLAGS_angular_velocity * sad::math::kDEG2RAD;  // Angular velocity in radians
+    SE3 pose;        // Pose represented by TWB
+    Vec3d omega(0, 0, angular_velocity_rad);         // Angular velocity vector
+    Vec3d v_body(FLAGS_linear_velocity, 0, 0);       // Body frame velocity
+    const double dt = 0.05;          // Time for each update
+
+    while (ui.ShouldQuit() == false) {
+        // Update position
+        Vec3d v_world = pose.so3() * v_body;
+        pose.translation() += v_world * dt;
+
+        // Update rotation
+        if (FLAGS_use_quaternion) {
+            Quatd q = pose.unit_quaternion() * Quatd(1, 0.5 * omega[0] * dt, 0.5 * omega[1] * dt, 0.5 * omega[2] * dt);
+            q.normalize();
+            pose.so3() = SO3(q);
+        } else {
+            pose.so3() = pose.so3() * SO3::exp(omega * dt);
+        }
+
+        LOG(INFO) << "pose: " << pose.translation().transpose();
+        ui.UpdateNavState(sad::NavStated(0, pose, v_world));
+
+        usleep(dt * 1e6);
+    }
+
+    ui.Quit();
+    return 0;
+}
+----
+
+이 책에 처음으로 등장하는 프로그램이므로 비교적 전체적인 코드를 실었습니다. 이후 장의 프로그램들은 핵심 코드 위주로 보여드리겠습니다.
+
+책 전반에 걸쳐 로그 관리는 GLog, 프로그램 파라미터 관리는 Gflags를 사용합니다. 이 프로그램은 사용자가 지정한 각속도와 선속도 크기, 그리고 회전 행렬과 쿼터니언 중 어느 방식으로 계산할지를 인자로 받습니다. 코드가 수행하는 일은 다음과 같습니다.
+
+1. 먼저 사용자가 입력한 각속도를 라디안 단위로 변환하고, 선속도를 차체 좌표계의 latexmath:[v_{\mathrm{body}}]로 설정합니다. 시뮬레이션 시간 간격은 0.05초로 둡니다.
+2. 매 갱신 주기마다 세계 좌표계에서의 속도를 계산합니다. 이를 위해 차량의 자세를 알아야 하므로 `pose` 변수의 회전 부분을 꺼내 차체 속도의 왼쪽에 곱합니다.
+3. 이어서 차량 상태를 갱신합니다. 사용자가 쿼터니언 표현을 지정했다면 <<eq-quat-update-approx>>을 사용하고, 그렇지 않다면 <<eq-so3-discrete>>을 사용해 자세를 갱신합니다.
+4. 마지막으로 계산한 포즈를 UI에 전달해 표시하고 일정 시간 대기합니다.
+
+이 프로그램의 결과를 실시간으로 시각화할 수 있도록 UI 인터페이스를 제공합니다. UI에 현재 포즈와 속도를 넘겨주면 <<fig-motion-example>>처럼 3D 창에 실시간으로 표시됩니다. 이 장의 코드를 컴파일한 뒤 다음 명령으로 프로그램을 실행할 수 있습니다.
+
+[source,bash]
+----
+bin/motion
+----
+
+파라미터나 계산 방식을 바꾸고 싶다면 Gflags 인자를 넘겨주면 됩니다.
+
+[source,bash]
+----
+bin/motion --use_quaternion=true --angular_velocity=15
+----
+
+[[fig-motion-example]]
+.원운동을 하는 차량의 운동학 시뮬레이션
+image::math-basics-motion-example.png[원운동을 하는 차량의 운동학 시뮬레이션]
+
+이 책의 대부분 프로그램은 비슷한 방식으로 실행합니다. 이번 절의 예제를 통해 이 책의 코드 스타일에 익숙해져 보시기 바랍니다. 실험 결과를 보면 차량이 완전한 원형 궤적을 그리는 것을 확인할 수 있습니다. 세계 좌표계에서의 속도는 삼각함수 형태를 띠는 반면, 차체 좌표계에서의 속도는 latexmath:[X]축 방향으로 고정되어 있습니다. 쿼터니언을 쓰든 회전 행렬을 쓰든 운동학을 처리하는 데 본질적인 차이는 없습니다. 독자 여러분은 이 프로그램을 응용해 자유낙하 운동이나 포물선 운동도 직접 시뮬레이션해 볼 수 있습니다. 이는 연습 문제로 남겨 두겠습니다.
+
+=== 필터와 최적화
+
+여기서는 필터의 기본 원리와 최적화 기법과의 연결고리를 복습하겠습니다. 먼저 상태 추정 문제부터 시작합니다.
+
+==== 상태 추정과 최소제곱법
+
+SLAM 문제, 위치 추정 문제, 지도 작성 문제는 모두 상태 추정(state estimation) 문제로 요약할 수 있습니다. 전형적인 이산 시간 상태 추정 문제는 한 세트의 운동 방정식과 한 세트의 관측 방정식으로 구성됩니다.
+
+[stem]
+++++
+\begin{cases}
+\mathbf{x}_k = \mathbf{f}(\mathbf{x}_{k-1}, \mathbf{u}_k) + \mathbf{w}_k, \quad k = 1, \ldots, N \\
+\mathbf{z}_k = \mathbf{h}(\mathbf{x}_k) + \mathbf{v}_k
+\end{cases}
+++++
+
+여기서 latexmath:[\mathbf{f}]는 운동 방정식, latexmath:[\mathbf{h}]는 관측 방정식이며, latexmath:[\mathbf{w}_k \sim \mathcal{N}(\mathbf{0}, \mathbf{R}_k)], latexmath:[\mathbf{v}_k \sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_k)]는 가우시안 분포를 따르는 확률적 잡음입니다. latexmath:[\mathbf{f}]와 latexmath:[\mathbf{h}]가 선형 함수라고 가정하면 선형 가우시안(LG, Linear Gaussian) 시스템의 상태 추정 문제를 얻습니다.
+
+[stem]
+++++
+\begin{cases}
+\mathbf{x}_k = \mathbf{A}_k \mathbf{x}_{k-1} + \mathbf{u}_k + \mathbf{w}_k \\
+\mathbf{z}_k = \mathbf{C}_k \mathbf{x}_k + \mathbf{v}_k
+\end{cases}
+++++
+
+여기서 latexmath:[\mathbf{A}_k]와 latexmath:[\mathbf{C}_k]는 각각 시스템의 상태 천이 행렬과 관측 행렬입니다. LG 시스템은 상태 추정 문제의 가장 단순한 형태이며, 그 비편향 최적 추정치는 **칼만 필터(KF, Kalman Filter)**가 제공합니다<<Zarchan2005>>, <<Barfoot2016>>.
+
+==== 칼만 필터
+
+칼만 필터는 한 시각에서 다음 시각으로 상태를 재귀적으로 추정하는 방법을 기술합니다. 칼만 필터는 **예측(prediction)**과 **갱신(update)**의 두 단계로 이루어집니다. 예측 단계는 운동 방정식을 전파하고, 갱신 단계는 앞 단계의 결과를 보정합니다. 시각 latex:[k-1]에서의 상태 추정치와 공분산 행렬을 각각 latexmath:[\mathbf{x}_{k-1}, \mathbf{P}_{k-1}]이라 두겠습니다. 여기서 latexmath:[\mathbf{x}_{k-1}]은 평균이고 latexmath:[\mathbf{P}_{k-1}]은 추정된 공분산 행렬입니다.
+
+[NOTE]
+====
+**선형 칼만 필터(KF) 알고리즘**
+
+1. **예측(Prediction)**:
++
+[stem]
+++++
+\mathbf{x}_{k,\mathrm{pred}} = \mathbf{A}_k \mathbf{x}_{k-1} + \mathbf{u}_k, \qquad \mathbf{P}_{k,\mathrm{pred}} = \mathbf{A}_k \mathbf{P}_{k-1} \mathbf{A}_k^\top + \mathbf{R}_k
+++++
+
+2. **갱신(Update)**:
++
+먼저 **칼만 이득(Kalman gain)** latexmath:[\mathbf{K}_k]를 계산합니다.
++
+[stem]
+++++
+\mathbf{K}_k = \mathbf{P}_{k,\mathrm{pred}} \mathbf{C}_k^\top \left( \mathbf{C}_k \mathbf{P}_{k,\mathrm{pred}} \mathbf{C}_k^\top + \mathbf{Q}_k \right)^{-1}
+++++
++
+이어서 사후 분포를 계산합니다.
++
+[stem]
+++++
+\begin{aligned}
+\mathbf{x}_k &= \mathbf{x}_{k,\mathrm{pred}} + \mathbf{K}_k (\mathbf{z}_k - \mathbf{C}_k \mathbf{x}_{k,\mathrm{pred}}) \\
+\mathbf{P}_k &= (\mathbf{I} - \mathbf{K}_k \mathbf{C}_k) \mathbf{P}_{k,\mathrm{pred}}
+\end{aligned}
+++++
+====
+
+여기서 아래 첨자 `pred`는 예측 결과를 의미합니다. 문헌에 따라 예측치와 최종 추정치를 구분하기 위해 latexmath:[\hat{\mathbf{x}}, \mathbf{x}^*, \check{\mathbf{x}}] 등 다양한 기호를 쓰지만, 이 책에서는 아래 첨자로 예측 변수를 구별합니다.
+
+선형 칼만 필터의 유도 과정은 자세히 다루지 않겠습니다. 다만 선형 시스템에서는 여러 접근법(베이즈 필터, 칼만 필터, 최소제곱법, 이득 최적화 등)이 모두 동일한 결론에 도달하므로, 다음과 같이 다양한 방법으로 칼만 필터를 유도할 수 있다는 점을 기억해 두십시오.
+
+1. 이득 최적화 관점에서의 유도: 최적 추정치가 latexmath:[\mathbf{x}_{k,\mathrm{pred}} + \mathbf{K}_k(\mathbf{z}_k - \mathbf{C}_k \mathbf{x}_{k,\mathrm{pred}})] 형태라고 가정하고 최적의 latexmath:[\mathbf{K}_k]를 찾는 방법입니다. 가장 단순하여 대다수 자료가 선호합니다.
+2. 베이즈 필터로부터의 유도: 가우시안 분포의 선형 변환과 주변화(marginalization)를 활용하는 방식입니다. <<Thrun2005>>와 저의 전작<<Gao2017>>이 이 방식을 택하고 있습니다.
+3. 최대 사후 확률(MAP, Maximum A Posteriori) 추정으로부터의 유도: 기본적인 선형대수학만으로 유도할 수 있습니다.
+4. 일괄 MAP 해로부터의 유도: 촐레스키(Cholesky) 분해를 이용해 순방향과 역방향 과정을 구분하고, 순방향 과정으로부터 칼만 필터를 도출하는 방식입니다. <<Barfoot2016>>이 택한 방식으로, 칼만 필터와 RTS(Rauch-Tung-Striebel) 평활기 및 일괄 MAP 사이의 연결을 명확히 보여준다는 장점이 있지만 유도 과정이 길고 복잡하다는 단점이 있습니다.
+
+전통적인 칼만 필터와 달리 이 책에서는 리 군과 리 대수를 이용해 칼만 필터를 통일되게 다룹니다. 운동 방정식을 고려해야 하므로 상태 변수 latexmath:[\mathbf{x}]에는 위치와 자세뿐만 아니라 속도나 센서 바이어스 같은 다른 변수들도 포함됩니다. 따라서 이처럼 고차원의 latexmath:[\mathbf{x}]는 고차원 다양체(manifold) latexmath:[\mathcal{M}] 위에 놓이게 되며, 이를 **다양체 위의 칼만 필터(Kalman Filter on Manifold)**<<he2021kalman>>라고 부릅니다. 다음 장에서는 오일러 각이나 쿼터니언 성분 자체를 직접 다루는 방식보다 이 다양체 기반 접근법이 훨씬 간결함을 직접 보게 될 것입니다.
+
+==== 비선형 시스템
+
+비선형 시스템에서는 주로 latexmath:[\mathbf{f}]와 latexmath:[\mathbf{h}]를 **선형화(linearization)**하는 접근법을 택합니다. 선형화란 본질적으로 고정된 한 점 근방에서 함수의 **테일러 전개**를 구한 뒤 1차 항까지만 남기는 것입니다. 선형화는 앞으로의 논의 전반에서 매우 널리 쓰입니다. 일반적인 벡터 함수 latexmath:[\mathbf{f}(\mathbf{x})]를 점 latexmath:[\mathbf{x}_0]에서 전개하면 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{f}(\mathbf{x}_0 + \Delta \mathbf{x}) = \mathbf{f}(\mathbf{x}_0) + \mathbf{J}\Delta \mathbf{x} + \frac{1}{2}\Delta \mathbf{x}^\top \mathbf{H}\Delta \mathbf{x} + O(\Delta \mathbf{x}^2)
+++++
+
+여기서 latexmath:[\mathbf{J}]는 **야코비 행렬(Jacobian matrix)**, latexmath:[\mathbf{H}]는 **헤세 행렬(Hessian matrix)**로 선형화에서 가장 중요한 두 행렬입니다. 1차 항까지만 남기면 latexmath:[\mathbf{f}(\mathbf{x})]를 다음과 같이 근사할 수 있습니다.
+
+[stem]
+++++
+\mathbf{f}(\mathbf{x}_0 + \Delta \mathbf{x}) \approx \mathbf{f}(\mathbf{x}_0) + \mathbf{J}\Delta \mathbf{x}
+++++
+
+비선형 시스템의 운동 방정식과 관측 방정식을 선형화한 뒤 칼만 필터의 결론을 적용하면 **확장 칼만 필터(EKF, Extended Kalman Filter)**를 얻습니다. latexmath:[\mathbf{x}]의 세부 정의나 각 행렬의 구체적 형태를 따지지 않으면 일반적인 EKF는 다음과 같이 기술할 수 있습니다.
+
+먼저 운동 방정식을 이전 상태 근방에서 선형화하면 다음을 얻습니다.
+
+[stem]
+++++
+\mathbf{x}_k \approx \mathbf{f}(\mathbf{x}_{k-1}, \mathbf{u}_k) + \mathbf{F}_k \Delta \mathbf{x}_k + \mathbf{w}_k
+++++
+
+여기서 latexmath:[\mathbf{F}_k]는 이전 상태에 대한 야코비 행렬로, 주로 예측 공분산을 계산하는 데 쓰입니다. 예측 평균은 latexmath:[\mathbf{x}_{k-1}]을 latexmath:[\mathbf{f}]에 그대로 대입해 얻습니다. 이것이 EKF의 예측 단계입니다.
+
+[NOTE]
+====
+**EKF 예측 단계**
+
+[stem]
+++++
+\mathbf{x}_{k,\mathrm{pred}} = \mathbf{f}(\mathbf{x}_{k-1}, \mathbf{u}_k), \qquad \mathbf{P}_{k,\mathrm{pred}} = \mathbf{F}_k \mathbf{P}_{k-1} \mathbf{F}_k^\top + \mathbf{R}_k
+++++
+====
+
+여기서 주의할 점이 있습니다. 이 과정은 사실 **가우시안 분포를 따르는 상태 변수가 비선형 함수를 통과한 뒤에도 여전히 가우시안 분포를 유지한다**고 가정하고 있습니다. 이는 일종의 근사이므로 실제 상황과 크게 달라질 수 있습니다. 이제 관측 방정식을 latexmath:[\mathbf{x}_{k,\mathrm{pred}}] 근방에서 선형화하면 다음을 얻습니다.
+
+[stem]
+++++
+\mathbf{z}_k \approx \mathbf{h}(\mathbf{x}_{k,\mathrm{pred}}) + \mathbf{H}_k (\mathbf{x}_k - \mathbf{x}_{k,\mathrm{pred}}) + \mathbf{n}_k
+++++
+
+이를 칼만 필터의 이득 공식과 갱신 방정식에 대입하면 EKF의 갱신 단계를 얻습니다.
+
+[NOTE]
+====
+**EKF 갱신 단계**
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{K}_k &= \mathbf{P}_{k,\mathrm{pred}} \mathbf{H}_k^\top \left( \mathbf{H}_k \mathbf{P}_{k,\mathrm{pred}} \mathbf{H}_k^\top + \mathbf{Q}_k \right)^{-1} \\
+\mathbf{x}_k &= \mathbf{x}_{k,\mathrm{pred}} + \mathbf{K}_k \left(\mathbf{z}_k - \mathbf{h}(\mathbf{x}_{k,\mathrm{pred}})\right) \\
+\mathbf{P}_k &= (\mathbf{I} - \mathbf{K}_k \mathbf{H}_k) \mathbf{P}_{k,\mathrm{pred}}
+\end{aligned}
+++++
+====
+
+(주: 원문에는 갱신식에 latexmath:[\mathbf{H}_k \mathbf{x}_{k,\mathrm{pred}}] 및 latexmath:[\mathbf{C}_k]로 표기된 부분이 있으나, 앞선 선형화 관측 방정식과의 일관성을 위해 latexmath:[\mathbf{h}(\mathbf{x}_{k,\mathrm{pred}})] 및 latexmath:[\mathbf{H}_k]로 바로잡았습니다.)
+
+KF와 EKF를 비교해 보면 수식 형태가 기본적으로 동일하며, 단지 EKF의 계수 행렬이 고정되어 있지 않고 선형화 지점에 따라 바뀐다는 점만 다릅니다.
+
+이렇게 KF와 EKF의 공식을 빠르게 복습했습니다. 하지만 여기서는 latexmath:[\mathbf{x}]가 변위, 회전, 속도 같은 변수를 포함할 때 각 행렬을 구체적으로 어떻게 계산하는지까지 다루지는 않았습니다. 특히 latexmath:[\mathbf{x}] 안의 회전이 latexmath:[\mathbf{R}] 형태로 표현되어 있다면 실제로는 latexmath:[\mathbf{x}_k - \mathbf{x}_{k-1}]이나 latexmath:[\mathbf{x}_k - \mathbf{x}_{k,\mathrm{pred}}] 같은 뺄셈을 곧바로 쓸 수 없으며, 좌·우 섭동 모델로 처리해야 합니다. 리 군과 리 대수를 도입했을 때 EKF를 어떻게 수정해야 하는지가 바로 <<ch-03,3장>>에서 다룰 핵심 문제입니다.
+
+==== 그래프 최적화
+
+다른 관점으로 보면 운동 방정식과 관측 방정식은 모두 상태 변수 latexmath:[\mathbf{x}]와 운동학 입력 또는 관측값 사이의 잔차(residual)로 볼 수 있습니다. 이것이 **일괄 최소제곱(batch least squares)**의 관점입니다.
+
+[[eq-motion-obs-err,운동 및 관측 오차]]
+[stem]
+++++
+\begin{aligned}
+\mathbf{e}_{\mathrm{motion}} &= \mathbf{x}_k - \mathbf{f}(\mathbf{x}_{k-1}, \mathbf{u}_k) \sim \mathcal{N}(\mathbf{0}, \mathbf{R}_k) \\
+\mathbf{e}_{\mathrm{obs}} &= \mathbf{z}_k - \mathbf{h}(\mathbf{x}_k) \sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_k)
+\end{aligned}
+++++
+
+필터에서의 최적 상태 추정은 이 오차 항들에 대한 최소제곱 문제로 바라볼 수 있습니다.
+
+[stem]
+++++
+\mathbf{x}^* = \arg\min_{\mathbf{x}} \sum_k \left( \mathbf{e}_k^\top \boldsymbol{\Omega}_k^{-1} \mathbf{e}_k \right)
+++++
+
+여기서 latexmath:[\mathbf{e}_k]는 latexmath:[k]번째 오차 항이고 latexmath:[\boldsymbol{\Omega}_k]는 그 오차의 공분산 행렬입니다. 오차 latexmath:[\mathbf{e}_k] 자리에는 위에서 말한 운동 오차나 관측 오차가 들어갈 수 있지만, 최소제곱 알고리즘은 둘을 굳이 구분하지 않습니다. 일반적인 오차 함수 latexmath:[\mathbf{e}_k]로 구성된 최소제곱 문제는 **반복 최적화(iterative optimization)** 기법으로 풀 수 있으며, 전체적인 절차는 다음과 같습니다.
+
+1. 먼저 적당한 초기값 latexmath:[\mathbf{x}_0]에서 시작합니다.
+2. latexmath:[i]번째 반복의 추정치를 latexmath:[\mathbf{x}_i]라고 두면, 이 지점에서 오차 함수를 선형화합니다.
++
+[stem]
+++++
+\mathbf{e}_k(\mathbf{x}_i + \Delta \mathbf{x}_i) \approx \mathbf{e}_k(\mathbf{x}_i) + \mathbf{J}_{k,i} \Delta \mathbf{x}_i
+++++
++
+여기서 선형화 행렬은 latexmath:[\mathbf{J}_{k,i}]입니다.
+3. 가우스-뉴턴(Gauss-Newton) 같은 기법을 사용해 증분 latexmath:[\Delta \mathbf{x}_i]를 구합니다. 예를 들어 가우스-뉴턴 법이 푸는 선형 방정식은 다음과 같습니다 footnote:[원문에는 latexmath:[\mathbf{J}_{k,i}\boldsymbol{\Omega}_k^{-1}\mathbf{J}_{k,i}^\top] 및 latexmath:[\mathbf{J}_{k,i}\boldsymbol{\Omega}_k^{-1}\mathbf{e}_k]로 표기되어 있으나, latexmath:[\mathbf{e}_k(\mathbf{x}_i + \Delta\mathbf{x}_i) \approx \mathbf{e}_k(\mathbf{x}_i) + \mathbf{J}_{k,i}\Delta\mathbf{x}_i]의 차원과 일치하도록 전치 위치를 바로잡았습니다.].
++
+[stem]
+++++
+\sum_k \left( \mathbf{J}_{k,i}^\top \boldsymbol{\Omega}_k^{-1} \mathbf{J}_{k,i} \right) \Delta \mathbf{x}_i = -\sum_k \left( \mathbf{J}_{k,i}^\top \boldsymbol{\Omega}_k^{-1} \mathbf{e}_k \right)
+++++
+4. latexmath:[\mathbf{x}_i]를 갱신해 다음 반복값을 얻습니다: latexmath:[\mathbf{x}_{i+1} = \mathbf{x}_i + \Delta \mathbf{x}_i].
+5. 알고리즘이 수렴했는지 확인합니다. 수렴했으면 종료하고, 그렇지 않으면 다음 반복으로 넘어갑니다.
+
+최적화 기법은 필터링 기법과 밀접하게 연결되어 있습니다. 선형 시스템에서는 같은 결과를 내지만 비선형 시스템에서는 일반적으로 결과가 다릅니다. 주된 이유는 다음 세 가지입니다.
+
+1. 최적화 기법에는 반복 과정이 있지만, 기본 EKF에는 없습니다.
+2. 반복 과정에서는 매번 새로운 선형화 지점 latexmath:[\mathbf{x}_i]에서 야코비 행렬을 다시 계산하지만, EKF의 야코비 행렬은 예측 위치에서 단 한 번만 계산합니다.
+3. EKF는 latexmath:[\mathbf{x}_{k,\mathrm{pred}}]를 따로 구분해 예측 과정과 관측 과정을 분리해 다루지만, 최적화 기법에는 latexmath:[\mathbf{x}_{k,\mathrm{pred}}]라는 개념이 없으며 모든 상태 변수를 동등하게 취급합니다.
+
+여기서 중요한 질문 하나를 던져 보겠습니다. 위의 세 번째 차이를 무시하고 칼만 필터를 하나의 비선형 최적화 문제로 본다면, 최적화 변수와 오차 함수는 각각 몇 개여야 할까요? 답은 최적화 변수 2개, 오차 함수 3개입니다. 두 최적화 변수는 latexmath:[\mathbf{x}_{k-1}]과 latexmath:[\mathbf{x}_k]이고, 세 오차 함수는 다음과 같습니다.
+
+1. 시각 latex:[k-1] 상태 latexmath:[\mathbf{x}_{k-1}]에서 오는 **사전 오차(prior error)**. latexmath:[\mathbf{x}_{k-1} \sim \mathcal{N}(\bar{\mathbf{x}}_{k-1}, \mathbf{P}_{k-1})]이라고 가정하면 다음과 같은 사전 오차가 발생합니다.
++
+[stem]
+++++
+\mathbf{e}_{\mathrm{prior}} = \mathbf{x}_{k-1} - \bar{\mathbf{x}}_{k-1} \sim \mathcal{N}(\mathbf{0}, \mathbf{P}_{k-1})
+++++
+2. 시각 latex:[k-1]에서 latex:[k]로 가는 **운동 오차**.
+3. 시각 latex:[k]에서의 **관측 오차**.
+
+뒤의 두 오차는 이미 <<eq-motion-obs-err>>에 제시되어 있습니다. 따라서 칼만 필터와 최적화 문제는 모델 관점에서 동등합니다(<<fig-ekf-factors>>). 다만 실제 풀이 과정은 다릅니다. EKF는 latexmath:[\mathbf{x}_{k-1}]을 갱신하지 않고 latexmath:[\mathbf{x}_k]의 변화만 계산하는 반면, 최적화기는 모든 상태를 동등하게 다룹니다. 또한 EKF는 공분산 행렬 latexmath:[\mathbf{P}_k]도 함께 갱신하는 반면, 일반 최적화기는 평균값인 latexmath:[\mathbf{x}_k]만 계산합니다. 최적화 문제에서 latexmath:[\mathbf{P}_k]를 얻으려면 **주변화(marginalization)**를 추가로 수행해야 합니다.
+
+[[fig-ekf-factors]]
+.칼만 필터와 그래프 최적화 모델
+image::math-basics-ekf-factors.png[칼만 필터와 그래프 최적화 모델]
+
+SLAM 분야에서는 최적화 문제를 그래프 모델로 기술하며, 이는 **그래프 최적화(graph optimization)** 또는 **팩터 그래프(factor graph)**에 해당합니다. 팩터 그래프 모델은 **확률 그래프 모델(probabilistic graphical models)**의 풀이 기법을 추가로 도입할 수 있습니다. 실제 구현에서는 그래프 최적화와 팩터 그래프 사이에 큰 차이가 없는 경우가 많으므로 이 책에서는 두 개념을 굳이 구별하지 않겠습니다. 다만 칼만 필터와 그래프 최적화 기법을 비교하고 논의하는 것은 이 책의 핵심 초점 중 하나입니다. 우리는 관성 항법, GPS, 라이다 포인트 클라우드 문제를 풀기 위해 고전적인 EKF와 그래프 최적화 기법을 모두 직접 구현할 것입니다. 또한 관측 모델에 최근접 이웃 문제가 있는 경우(최근접 이웃 탐색이 포함된 관측 모델은 반복 과정에서 단순히 선형화 지점만 바뀌는 것이 아니라 방정식의 개수와 형태 자체가 바뀔 수 있음)를 다루기 위해 EKF를 **반복 확장 칼만 필터(IEKF)**로 확장하겠습니다.
+
+=== 요약
+
+이번 장에서는 다양한 공통 좌표계와 운동학 이론을 소개하면서, 특히 쿼터니언과 latexmath:[\mathrm{SO}(3)]이라는 두 가지 회전 운동학 처리 방법을 중심으로 유사점과 차이점을 살펴보았습니다. 또한 KF와 EKF의 기본 방정식을 복습하고, 그래프 최적화와의 차이점을 논의했습니다.
+
+이번 장의 내용은 주로 복습 성격입니다. 다음 장에서는 오차 상태 칼만 필터(ESKF)를 상세히 소개하고, 실제 코드 구현과 애니메이션 시연을 함께 살펴보겠습니다.
+
+=== 연습 문제
+
+1. 좌섭동 모델과 우섭동 모델을 모두 사용하여 다음 미분을 계산하십시오.
++
+[stem]
+++++
+\frac{\partial \mathbf{R}^{-1}\mathbf{p}}{\partial \mathbf{R}}
+++++
+
+2. 좌섭동 모델과 우섭동 모델을 모두 사용하여 다음 미분을 계산하십시오.
++
+[stem]
+++++
+\frac{\partial \mathbf{R}_1 \mathbf{R}_2^{-1}}{\partial \mathbf{R}_2}
+++++
+
+3. <<sec-motion-example>>의 실험을 수정하여 회전을 동반한 포물선 운동을 구현하십시오. 물체는 초기 수평 선속도를 갖고 latexmath:[-Z] 방향으로 중력 가속도를 받으면서 동시에 latexmath:[Z]축을 중심으로 회전해야 합니다. 프로그램을 설계하고 애니메이션 시연을 완성하십시오.

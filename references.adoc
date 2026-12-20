@@ -1,0 +1,187 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[bibliography]
+== 참고문헌
+
+* [[[Gao2017]]] Gao, Xiang, Zhang, Tao (2021). Introduction to visual SLAM: from theory to practice. __Springer Nature__.
+* [[[Zhang2014]]] Zhang, Ji, Singh, Sanjiv (2014). LOAM: Lidar odometry and mapping in real-time.. __Robotics: Science and Systems__.
+* [[[Hess2016]]] Hess, Wolfgang, Kohler, Damon, Rapp, Holger, Andor, Daniel (2016). Real-time loop closure in 2D LIDAR SLAM. __2016 IEEE International Conference on Robotics and Automation (ICRA)__.
+* [[[Barfoot2016]]] Barfoot, Timothy D (2017). State estimation for robotics. __Cambridge University Press__.
+* [[[Ma2012a]]] Ma, Yi, Soatto, Stefano, Kosecka, Jana, Sastry, S Shankar (2012). An invitation to 3-d vision: from images to geometric models. __Springer Science \& Business Media__.
+* [[[Sola2017]]] Unknown (2017). Quaternion kinematics for the error-state Kalman filter. __CoRR__. http://arxiv.org/abs/1711.02508
+* [[[Thrun2005]]] Thrun, Sebastian, Burgard, Wolfram, Fox, Dieter (2005). Probabilistic robotics. __MIT Press__.
+* [[[Qin2014]]] Yongyuan Qin (2014). Inertial Navigation. __Science Press__.
+* [[[Yan2019]]] Gongmin Yan, Jun Weng (2019). Kalman Filter Algorithm and Combination Navigation Principle for Strapdown Inertial Navigation. __Northwestern Polytechnical University Press__.
+* [[[Yan2012]]] Gongmin Yan, Sihai Li, Yongyuan Qin (2012). Inertial Instrument Testing and Data Analysis. __National Defense Industry Press__.
+* [[[CarlevarisBianco2015]]] Nicholas Carlevaris-Bianco, Arash K. Ushani, Ryan M. Eustice (2015). University of Michigan North Campus long-term vision and lidar dataset. __International Journal of Robotics Research__.
+* [[[Yan2020]]] Zhi Yan, Li Sun, Tomas Krajnik, Yassine Ruichek (2020). EU Long-term Dataset with Multiple Sensors for Autonomous Driving. __Proceedings of the 2020 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)__.
+* [[[Wen2020]]] Wen, Weisong, Zhou, Yiyang, Zhang, Guohao, Fahandezh-Saadi, Saman, Bai, Xiwei, Zhan, Wei, Tomizuka, Masayoshi, Hsu, Li-Ta (2020). Urbanloco: A full sensor suite dataset for mapping and localization in urban scenes. __2020 IEEE International Conference on Robotics and Automation (ICRA)__.
+* [[[Qian2020]]] Rui Qian, Divyansh Garg, Yan Wang, Yurong You, Serge Belongie, Bharath Hariharan, Mark Campbell, Kilian Q. Weinberger, Wei-Lun Chao (2020). End-to-End Pseudo-LiDAR for Image-Based 3D Object Detection.
+* [[[Zhang2018]]] Zhang, Yihuan, Wang, Jun, Wang, Xiaonian, Dolan, John M. (2018). Road-Segmentation-Based Curb Detection Method for Self-Driving via a 3D-LiDAR Sensor. __IEEE Transactions on Intelligent Transportation Systems__.
+* [[[Wei2020]]] P. Wei, X. Wang, Y. Guo (2020). 3D-LIDAR Feature Based Localization for Autonomous Vehicles. __2020 IEEE 16th International Conference on Automation Science and Engineering (CASE)__.
+* [[[Hungar2020]]] C. Hungar, S. Jürgens, D. Wilbers, F. Köster (2020). Map-Based Localization with Factor Graphs for Automated Driving using Non-Semantic LiDAR Features. __2020 IEEE 23rd International Conference on Intelligent Transportation Systems (ITSC)__.
+* [[[Wang2017]]] Liang Wang, Yihuan Zhang, Jun Wang (2017). Map-Based Localization Method for Autonomous Vehicles Using 3D-LIDAR. __IFAC-PapersOnLine__. http://www.sciencedirect.com/science/article/pii/S2405896317300630
+* [[[Sun2018]]] Sun, Liting, Peng, Cheng, Zhan, Wei, Tomizuka, Masayoshi (2018). A fast integrated planning and control framework for autonomous driving via imitation learning. __Dynamic Systems and Control Conference__.
+* [[[Viana2021]]] Viana, Icaro Bezerra, Kanchwala, Husain, Ahiska, Kenan, Aouf, Nabil (2021). A comparison of trajectory planning and control frameworks for cooperative autonomous driving. __Journal of Dynamic Systems, Measurement, and Control__.
+* [[[Zhang2021]]] Li Zhang, Faezeh Tafazzoli, Gunther Krehl, Runsheng Xu, Timo Rehfeld, Manuel Schier, Arunava Seal (2021). Hierarchical Road Topology Learning for Urban Map-less Driving.
+* [[[Ort2020]]] T. Ort, K. Murthy, R. Banerjee, S. K. Gottipati, D. Bhatt, I. Gilitschenski, L. Paull, D. Rus (2020). MapLite: Autonomous Intersection Navigation Without a Detailed Prior Map. __IEEE Robotics and Automation Letters__.
+* [[[Can2020]]] Yigit Baran Can, Alexander Liniger, Ozan Unal, Danda Paudel, Luc Van Gool (2020). Understanding Bird's-Eye View Semantic HD-Maps Using an Onboard Monocular Camera.
+* [[[Sun2020]]] Sun, Alan (2020). A Perception Centered Self-Driving System without HD Maps. __International Journal of Advanced Computer Science and Applications__. http://dx.doi.org/10.14569/IJACSA.2020.0111081
+* [[[Ng2020]]] Mong H. Ng, Kaahan Radia, Jianfei Chen, Dequan Wang, Ionel Gog, Joseph E. Gonzalez (2020). BEV-Seg: Bird's Eye View Semantic Segmentation Using Geometry and Semantic Point Cloud.
+* [[[Hendy2020]]] Noureldin Hendy, Cooper Sloan, Feng Tian, Pengfei Duan, Nick Charchut, Yuesong Xie, Chuang Wang, James Philbin (2020). FISHING Net: Future Inference of Semantic Heatmaps In Grids.
+* [[[Levinson2010]]] Levinson, Jesse, Thrun, Sebastian (2010). Robust vehicle localization in urban environments using probabilistic maps. __2010 IEEE international conference on robotics and automation__.
+* [[[Wolcott2014]]] Wolcott, Ryan W, Eustice, Ryan M (2014). Visual localization within lidar maps for automated urban driving. __2014 IEEE/RSJ International Conference on Intelligent Robots and Systems__.
+* [[[Matthaei2014]]] Matthaei, Richard, Bagschik, Gerrit, Maurer, Markus (2014). Map-relative localization in lane-level maps for ADAS and autonomous driving. __2014 IEEE Intelligent Vehicles Symposium Proceedings__.
+* [[[Ghallabi2018]]] Ghallabi, Farouk, Nashashibi, Fawzi, El-Haj-Shhade, Ghayath, Mittet, Marie-Anne (2018). Lidar-based lane marking detection for vehicle positioning in an hd map. __2018 21st International Conference on Intelligent Transportation Systems (ITSC)__.
+* [[[Yang2018]]] Yang, Bin, Liang, Ming, Urtasun, Raquel (2018). Hdnet: Exploiting hd maps for 3d object detection. __Conference on Robot Learning__.
+* [[[Spangenberg2016]]] R. Spangenberg, D. Goehring, R. Rojas (2016). Pole-based localization for autonomous vehicles in urban scenarios. __2016 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)__.
+* [[[Levinson2007]]] Levinson, Jesse, Montemerlo, Michael, Thrun, Sebastian (2007). Map-based precision vehicle localization in urban environments. __Robotics: science and systems__.
+* [[[Seif2016]]] Seif, Heiko G, Hu, Xiaolong (2016). Autonomous driving in the iCity—HD maps as a key challenge of the automotive industry. __Engineering__.
+* [[[Zhou2021]]] Zhou, Yiyang, Takeda, Yuichi, Tomizuka, Masayoshi, Zhan, Wei (2021). Automatic Construction of Lane-level HD Maps for Urban Scenes. __arXiv preprint arXiv:2107.10972__.
+* [[[Dupuis2010]]] Dupuis, Marius, Strobl, Martin, Grezlikowski, Hans (2010). Opendrive 2010 and beyond--status and future of the de facto standard for the description of road networks. __Proc. of the Driving Simulation Conference Europe__.
+* [[[Poggenhans2018]]] Poggenhans, Fabian, Pauls, Jan-Hendrik, Janosovits, Johannes, Orf, Stefan, Naumann, Maximilian, Kuhnt, Florian, Mayr, Matthias (2018). Lanelet2: A high-definition map framework for the future of automated driving. __2018 21st international conference on intelligent transportation systems (ITSC)__.
+* [[[Ghallabi2019]]] Ghallabi, Farouk, El-Haj-Shhade, Ghayath, Mittet, Marie-Anne, Nashashibi, Fawzi (2019). LIDAR-Based road signs detection For Vehicle Localization in an HD Map. __2019 IEEE Intelligent Vehicles Symposium (IV)__.
+* [[[Ma2019]]] Ma, Wei-Chiu, Tartavull, Ignacio, B\^arsan, Ioan Andrei, Wang, Shenlong, Bai, Min, Mattyus, Gellert, Homayounfar, Namdar, Lakshmikanth, Shrinidhi Kowshika, Pokrovsky, Andrei, Urtasun, Raquel (2019). Exploiting sparse semantic HD maps for self-driving vehicle localization. __2019 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)__.
+* [[[Elhousni2020]]] Mahdi Elhousni, Yecheng Lyu, Ziming Zhang, Xinming Huang (2020). Automatic Building and Labeling of HD Maps with Deep Learning.
+* [[[Liao2022]]] Liao, Bencheng, Chen, Shaoyu, Wang, Xinggang, Cheng, Tianheng, Zhang, Qian, Liu, Wenyu, Huang, Chang (2022). MapTR: Structured Modeling and Learning for Online Vectorized HD Map Construction. __arXiv preprint arXiv:2208.14437__.
+* [[[Qin2018]]] Qin, Tong, Li, Peiliang, Shen, Shaojie (2018). Vins-mono: A robust and versatile monocular visual-inertial state estimator. __IEEE Transactions on Robotics__.
+* [[[Barfoot2011]]] Barfoot, Timothy, Forbes, James R, Furgale, Paul T (2011). Pose estimation using linearized rotations and quaternion algebra. __Acta Astronautica__.
+* [[[gilmore1974baker]]] Gilmore, R (1974). Baker-Campbell-Hausdorff formulas. __Journal of Mathematical Physics__.
+* [[[Rauch1965]]] Rauch, Herbert E, Tung, F, Striebel, Charlotte T (1965). Maximum likelihood estimates of linear dynamic systems. __AIAA journal__.
+* [[[Zarchan2005]]] Zarchan, Paul (2005). Progress in astronautics and aeronautics: fundamentals of Kalman filtering: a practical approach. __Aiaa__.
+* [[[he2021kalman]]] He, Dongjiao, Xu, Wei, Zhang, Fu (2021). Kalman Filters on Differentiable Manifolds. __arXiv preprint arXiv:2102.03804__.
+* [[[Huai2018]]] Huai, Zheng, Huang, Guoquan (2018). Robocentric visual-inertial odometry. __2018 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)__.
+* [[[Crassidis2006]]] Crassidis, John L (2006). Sigma-point Kalman filtering for integrated GPS and inertial navigation. __IEEE Transactions on Aerospace and Electronic Systems__.
+* [[[Woodman2007]]] Woodman, Oliver J (2007). An introduction to inertial navigation.
+* [[[Liu2020]]] Liu, Wenlei, Wu, Sentang, Wen, Yongming, Wu, Xiaolong (2020). Integrated autonomous relative navigation method based on vision and IMU data fusion. __IEEE Access__.
+* [[[Kleinert2010]]] Kleinert, Markus, Schleith, Sebastian (2010). Inertial aided monocular SLAM for GPS-denied navigation. __2010 IEEE Conference on Multisensor Fusion and Integration__.
+* [[[Li2013]]] Li, Mingyang, Mourikis, Anastasios I. (2013). High-precision, consistent EKF-based visual-inertial odometry. __International Journal of Robotics Research__.
+* [[[Davison2003]]] Davison, Andrew J (2003). Real-time simultaneous localisation and mapping with a single camera. __Computer Vision, 2003. Proceedings. Ninth IEEE International Conference on__.
+* [[[Kelly2011]]] Kelly, Jonathan, Sukhatme, Gaurav S (2011). Visual-inertial sensor fusion: Localization, mapping and sensor-to-sensor self-calibration. __The International Journal of Robotics Research__.
+* [[[Mirzaei2008]]] Mirzaei, Faraz M, Roumeliotis, Stergios I (2008). A Kalman filter-based algorithm for IMU-camera calibration: Observability analysis and performance evaluation. __IEEE transactions on robotics__.
+* [[[crassidis2006sigma]]] Crassidis, John L (2006). Sigma-point Kalman filtering for integrated GPS and inertial navigation. __IEEE Transactions on Aerospace and Electronic Systems__.
+* [[[bonnans2006numerical]]] Bonnans, Joseph-Fr\'ed\'eric, Gilbert, Jean Charles, Lemar\'echal, Claude, Sagastiz\'abal, Claudia A (2006). Numerical optimization: theoretical and practical aspects. __Springer Science \& Business Media__.
+* [[[Xu2021]]] Xu, Wei, Zhang, Fu (2021). Fast-lio: A fast, robust lidar-inertial odometry package by tightly-coupled iterated kalman filter. __IEEE Robotics and Automation Letters__.
+* [[[xu2021fast]]] Xu, Wei, Cai, Yixi, He, Dongjiao, Lin, Jiarong, Zhang, Fu (2021). Fast-lio2: Fast direct lidar-inertial odometry. __arXiv preprint arXiv:2107.06829__.
+* [[[Bloesch2017]]] Bloesch, Michael, Burri, Michael, Omari, Sammy, Hutter, Marco, Siegwart, Roland (2017). Iterated extended Kalman filter based visual-inertial odometry using direct photometric feedback. __The International Journal of Robotics Research__.
+* [[[Madyastha2011]]] Madyastha, Venkatesh, Ravindra, Vishal, Mallikarjunan, Srinath, Goyal, Anup (2011). Extended Kalman filter vs. error state Kalman filter for aircraft attitude estimation. __AIAA Guidance, Navigation, and Control Conference__.
+* [[[Lupton2009]]] Lupton, Todd, Sukkarieh, Salah (2009). Efficient integration of inertial observations into visual SLAM without initialization. __2009 IEEE/RSJ International Conference on Intelligent Robots and Systems__.
+* [[[Wen2021]]] Wen, Weisong, Pfeifer, Tim, Bai, Xiwei, Hsu, Li-Ta (2021). Factor graph optimization for GNSS/INS integration: A comparison with the extended Kalman filter. __NAVIGATION: Journal of the Institute of Navigation__.
+* [[[Hertzberg2013]]] Hertzberg, Christoph, Wagner, Ren\'e, Frese, Udo, Schr\"oder, Lutz (2013). Integrating generic sensor fusion algorithms with sound state representations through encapsulation of manifolds. __Information Fusion__.
+* [[[Vidal-Calleja2007]]] Vidal-Calleja, Teresa, Bryson, Mitch, Sukkarieh, Salah, Sanfeliu, Alberto, Andrade-Cetto, Juan (2007). On the observability of bearing-only SLAM. __Robotics and Automation, 2007 IEEE International Conference on__.
+* [[[Forster2015]]] Forster, Christian, Carlone, Luca, Dellaert, Frank, Scaramuzza, Davide (2015). IMU preintegration on manifold for efficient visual-inertial maximum-a-posteriori estimation. __Robotics: Science and Systems XI__.
+* [[[Chang2020]]] Chang, Le, Niu, Xiaoji, Liu, Tianyi (2020). GNSS/IMU/ODO/LiDAR-SLAM Integrated Navigation System Using IMU/ODO Pre-Integration. __Sensors__.
+* [[[Yuan2019]]] Yuan, Zikang, Zhu, Dongfu, Chi, Cheng, Tang, Jinhui, Liao, Chunyuan, Yang, Xin (2019). Visual-inertial state estimation with pre-integration correction for robust mobile augmented reality. __Proceedings of the 27th ACM International Conference on Multimedia__.
+* [[[Eckenhoff2019]]] Eckenhoff, Kevin, Geneva, Patrick, Huang, Guoquan (2019). Closed-form preintegration methods for graph-based visual--inertial navigation. __The International Journal of Robotics Research__.
+* [[[Murray2017]]] Murray, Richard M, Li, Zexiang, Sastry, S Shankar (2017). A mathematical introduction to robotic manipulation. __CRC press__.
+* [[[Lupton2011]]] Lupton, Todd, Sukkarieh, Salah (2011). Visual-inertial-aided navigation for high-dynamic motion in built environments without initial conditions. __IEEE Transactions on Robotics__.
+* [[[Leutenegger2015]]] Leutenegger, Stefan, Lynen, Simon, Bosse, Michael, Siegwart, Roland, Furgale, Paul (2015). Keyframe-based visual--inertial odometry using nonlinear optimization. __The International Journal of Robotics Research__.
+* [[[Magnusson2009]]] Magnusson, Martin (2009). The three-dimensional normal-distributions transform: an efficient representation for registration, surface analysis, and loop detection.
+* [[[Rusu2011]]] Rusu, Radu Bogdan, Cousins, Steve (2011). 3d is here: Point cloud library (PCL). __Robotics and Automation (ICRA), 2011 IEEE International Conference on__.
+* [[[Delling2009]]] Delling, Daniel, Sanders, Peter, Schultes, Dominik, Wagner, Dorothea (2009). Engineering route planning algorithms. __Algorithmics of large and complex networks__.
+* [[[Sabe2004]]] Sabe, Kohtaro, Fukuchi, Masaki, Gutmann, J-S, Ohashi, Takeshi, Kawamoto, Kenta, Yoshigahara, Takayuki (2004). Obstacle avoidance and path planning for humanoid robots using stereo vision. __IEEE International Conference on Robotics and Automation, 2004. Proceedings. ICRA'04. 2004__.
+* [[[Park2017]]] Park, Chanoh, Kim, Soohwan, Moghadam, Peyman, Fookes, Clinton, Sridharan, Sridha (2017). Probabilistic surfel fusion for dense LiDAR mapping. __Proceedings of the IEEE International Conference on Computer Vision Workshops__.
+* [[[Park2018]]] Park, Chanoh, Moghadam, Peyman, Kim, Soohwan, Elfes, Alberto, Fookes, Clinton, Sridharan, Sridha (2018). Elastic lidar fusion: Dense map-centric continuous-time slam. __2018 IEEE International Conference on Robotics and Automation (ICRA)__.
+* [[[Roldao2019]]] Rold\~ao, Luis, de Charette, Raoul, Verroust-Blondet, Anne (2019). 3D surface reconstruction from voxel-based LiDAR data. __2019 IEEE Intelligent Transportation Systems Conference (ITSC)__.
+* [[[Weber1998]]] Weber, Roger, Schek, Hans-J\"org, Blott, Stephen (1998). A quantitative analysis and performance study for similarity-search methods in high-dimensional spaces. __VLDB__.
+* [[[Kuang2009]]] Kuang, Quansheng, Zhao, Lei (2009). A practical GPU based kNN algorithm. __Proceedings. The 2009 International Symposium on Computer Science and Computational Technology (ISCSCI 2009)__.
+* [[[Garcia2008]]] Garcia, Vincent, Debreuve, Eric, Barlaud, Michel (2008). Fast k nearest neighbor search using GPU. __2008 IEEE Computer Society Conference on Computer Vision and Pattern Recognition Workshops__.
+* [[[Li2015]]] Li, Shengren, Amenta, Nina (2015). Brute-force k-nearest neighbors search on the GPU. __International Conference on Similarity Search and Applications__.
+* [[[Teschner2003]]] Teschner, Matthias, Heidelberger, Bruno, M\"uller, Matthias, Pomerantes, Danat, Gross, Markus H (2003). Optimized spatial hashing for collision detection of deformable objects.. __Vmv__.
+* [[[Koide2019]]] Koide, Kenji, Miura, Jun, Menegatti, Emanuele (2019). A portable three-dimensional LIDAR-based system for long-term and wide-area people behavior measurement. __International Journal of Advanced Robotic Systems__.
+* [[[Koide2020]]] Koide, Kenji, Yokozuka, Masashi, Oishi, Shuji, Banno, Atsuhiko (2020). Voxelized gicp for fast and accurate 3d point cloud registration. __EasyChair Preprint__.
+* [[[Huang2021a]]] Huang, Feng, Wen, Weisong, Zhang, Jiachen, Hsu, Li-Ta (2021). Point wise or Feature wise? Benchmark Comparison of Public Available LiDAR Odometry Algorithms in Urban Canyons. __arXiv preprint arXiv:2104.05203__.
+* [[[Bai2022]]] Bai, Chunge, Xiao, Tao, Chen, Yajie, Wang, Haoqian, Zhang, Fang, Gao, Xiang (2022). Faster-LIO: Lightweight tightly coupled LiDAR-inertial odometry using parallel sparse incremental voxels. __IEEE Robotics and Automation Letters__.
+* [[[Bentley1975]]] Bentley, Jon Louis (1975). Multidimensional binary search trees used for associative searching. __Communications of the ACM__.
+* [[[Cortes1995]]] Cortes, Corinna, Vapnik, Vladimir (1995). Support-vector networks. __Machine learning__.
+* [[[DeBerg1997]]] De Berg, Mark, Van Kreveld, Marc, Overmars, Mark, Schwarzkopf, Otfried (1997). Computational geometry. __Computational geometry__.
+* [[[Gros2007]]] Gro\ss, Matthias, Lojewski, Carsten, Bertram, Martin, Hagen, Hans (2007). Fast implicit kd-trees: Accelerated isosurface ray tracing and maximum intensity projection for large scalar fields. __Proc. Computer Graphics and Imaging__.
+* [[[Duvenhage2009]]] Duvenhage, Bernardt (2009). Using an implicit min/max kd-tree for doing efficient terrain line of sight calculations. __Proceedings of the 6th International Conference on Computer Graphics, Virtual Reality, Visualisation and Interaction in Africa__.
+* [[[Duch1998]]] Duch, Amalia, Estivill-Castro, Vladimir, Martinez, Conrado (1998). Randomized k-dimensional binary search trees. __International Symposium on Algorithms and Computation__.
+* [[[Cai2021]]] Yixi Cai, W. Xu, Fu Zhang (2021). ikd-Tree: An Incremental K-D Tree for Robotic Applications. __ArXiv__.
+* [[[Samet1984]]] Samet, Hanan (1984). The quadtree and related hierarchical data structures. __ACM Computing Surveys (CSUR)__.
+* [[[Meagher1982]]] Meagher, Donald (1982). Geometric modeling using octree encoding. __Computer graphics and image processing__.
+* [[[Shaffer1987]]] Shaffer, Clifford A, Samet, Hanan (1987). Optimal quadtree construction algorithms. __Computer Vision, Graphics, and Image Processing__.
+* [[[Haining2003]]] Haining, Robert P, Haining, Robert (2003). Spatial data analysis: theory and practice. __Cambridge university press__.
+* [[[Omohundro1989]]] Omohundro, Stephen M (1989). Five balltree construction algorithms. __International Computer Science Institute Berkeley__.
+* [[[Dolatshah2015]]] Dolatshah, Mohamad, Hadian, Ali, Minaei-Bidgoli, Behrouz (2015). Ball*-tree: Efficient spatial indexing for constrained nearest-neighbor search in metric spaces. __arXiv preprint arXiv:1511.00628__.
+* [[[Liu2006]]] Liu, Ting, Moore, Andrew W, Gray, Alexander, Cardie, Claire (2006). New Algorithms for Efficient High-Dimensional Nonparametric Classification.. __Journal of Machine Learning Research__.
+* [[[Guttman1984]]] Guttman, Antonin (1984). R-trees: A dynamic index structure for spatial searching. __Proceedings of the 1984 ACM SIGMOD international conference on Management of data__.
+* [[[Beckmann1990]]] Beckmann, Norbert, Kriegel, Hans-Peter, Schneider, Ralf, Seeger, Bernhard (1990). The R*-tree: An efficient and robust access method for points and rectangles. __Proceedings of the 1990 ACM SIGMOD international conference on Management of data__.
+* [[[Bergen1997]]] Bergen, Gino van den (1997). Efficient collision detection of complex deformable models using AABB trees. __Journal of graphics tools__.
+* [[[Lawder2001]]] Lawder, Jonathan K., King, Peter J. H. (2001). Querying multi-dimensional data indexed using the Hilbert space-filling curve. __ACM Sigmod Record__.
+* [[[Khoshgozaran2007]]] Khoshgozaran, Ali, Shahabi, Cyrus (2007). Blind evaluation of nearest neighbor queries using space transformation to preserve location privacy. __International symposium on spatial and temporal databases__.
+* [[[Orenstein1988]]] Orenstein, Jack A., Manola, Frank A (1988). PROBE spatial data modeling and query processing in an image database application. __IEEE transactions on Software Engineering__.
+* [[[Datar2004]]] Datar, Mayur, Immorlica, Nicole, Indyk, Piotr, Mirrokni, Vahab S (2004). Locality-sensitive hashing scheme based on p-stable distributions. __Proceedings of the twentieth annual symposium on Computational geometry__.
+* [[[Mahapatra2015]]] Mahapatra, Rajendra Prasad, Chakraborty, Partha Sarathi (2015). Comparative analysis of nearest neighbor query processing techniques. __Procedia Computer Science__.
+* [[[Bhatia2010]]] Bhatia, Nitin, others (2010). Survey of nearest neighbor techniques. __arXiv preprint arXiv:1007.0085__.
+* [[[Navarro-Serment2010]]] Navarro-Serment, Luis E, Mertz, Christoph, Hebert, Martial (2010). Pedestrian detection and tracking using three-dimensional ladar data. __The International Journal of Robotics Research__.
+* [[[Magnus1998]]] Magnus, Jan R (1998). HANDBOOK OF MATRICES: H. L\"utkepohl, John Wiley and Sons, 1996. __Econometric Theory__.
+* [[[Wold1987]]] Wold, Svante, Esbensen, Kim, Geladi, Paul (1987). Principal component analysis. __Chemometrics and intelligent laboratory systems__.
+* [[[Eckart1936]]] Eckart, Carl, Young, Gale (1936). The approximation of one matrix by another of lower rank. __Psychometrika__.
+* [[[Lay2005]]] Lay, David C (2005). Linear Algebra and its Applications, 3rd updated Edition. __Addison Wesley__.
+* [[[Blanco2014]]] Blanco, Jose Luis, Rai, Pranjal Kumar (2014). nanoflann: a C++ header-only fork of FLANN, a library for Nearest Neighbor (NN) with KD-trees.
+* [[[Johnson2019]]] Johnson, Jeff, Douze, Matthijs, J\'egou, Herv\'e (2019). Billion-scale similarity search with GPUs. __IEEE Transactions on Big Data__.
+* [[[Boytsov2016]]] Leonid Boytsov, David Novak, Yury A. Malkov, Eric Nyberg (2016). Off the Beaten Path: Let's Replace Term-Based Retrieval with k-NN Search. __Proceedings of the 25th ACM International Conference on Information and Knowledge Management, CIKM 2016, Indianapolis, IN, USA, October 24-28, 2016__. https://doi.org/10.1145/2983323.2983815
+* [[[Montemerlo2002]]] AAAI AAAI (2002). FastSLAM: A factored solution to the simultaneous localization and mapping problem. __Eighteenth National Conference On Artificial Intelligence (AAAI-02)__.
+* [[[Grisetti2007a]]] Grisetti, Giorgio, Stachniss, Cyrill, Burgard, Wolfram (2007). Improved techniques for grid mapping with rao-blackwellized particle filters. __IEEE transactions on Robotics__.
+* [[[Thrun2003a]]] Thrun, Sebastian (2003). Learning occupancy grid maps with forward sensor models. __Autonomous robots__.
+* [[[MeyerDelius2012]]] Meyer-Delius, Daniel, Beinhofer, Maximilian, Burgard, Wolfram (2012). Occupancy grid models for robot mapping in changing environments. __Proceedings of the AAAI Conference on Artificial Intelligence__.
+* [[[Ray1999]]] Ray, Harvey, Pfister, Hanspeter, Silver, Deborah, Cook, Todd A (1999). Ray casting architectures for volume visualization. __IEEE Transactions on Visualization and Computer Graphics__.
+* [[[Pineda1988]]] Pineda, Juan (1988). A parallel algorithm for polygon rasterization. __Proceedings of the 15th annual conference on Computer graphics and interactive techniques__.
+* [[[Arun1987]]] Arun, K Somani, Huang, Thomas S, Blostein, Steven D (1987). Least-squares fitting of two 3-D point sets. __Pattern Analysis and Machine Intelligence, IEEE Transactions on__.
+* [[[Censi2008]]] Censi, Andrea (2008). An ICP variant using a point-to-line metric. __2008 IEEE International Conference on Robotics and Automation__.
+* [[[Alshawa2007]]] Alshawa, Majd (2007). lCL: Iterative closest line A novel point cloud registration algorithm based on linear features. __Ekscentar__.
+* [[[Olson2009]]] Olson, Edwin B (2009). Real-time correlative scan matching. __2009 IEEE International Conference on Robotics and Automation__.
+* [[[Park2003]]] Park, Soon-Yong, Subbarao, Murali (2003). An accurate and fast point-to-plane registration technique. __Pattern Recognition Letters__.
+* [[[Low2004]]] Low, Kok-Lim (2004). Linear least-squares optimization for point-to-plane icp surface registration. __Chapel Hill, University of North Carolina__.
+* [[[Biber2003]]] Biber, Peter, Stra\sser, Wolfgang (2003). The normal distributions transform: A new approach to laser scan matching. __Proceedings 2003 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS 2003)(Cat. No. 03CH37453)__.
+* [[[Rapp2015]]] Rapp, Matthias, Barjenbruch, Michael, Hahn, Markus, Dickmann, Juergen, Dietmayer, Klaus (2015). Clustering improved grid map registration using the normal distribution transform. __2015 IEEE Intelligent Vehicles Symposium (IV)__.
+* [[[Cabaleiro2015]]] Cabaleiro, M, Riveiro, B, Arias, P, Caama\~no, JC (2015). Algorithm for beam deformation modeling from LiDAR data. __Measurement__.
+* [[[Besl1992]]] Besl, Paul J, McKay, Neil D (1992). Method for registration of 3-D shapes. __Sensor fusion IV: control paradigms and data structures__.
+* [[[segal2009generalized]]] Segal, Aleksandr, Haehnel, Dirk, Thrun, Sebastian (2009). Generalized-icp.. __Robotics: science and systems__.
+* [[[Zhang2021a]]] Zhang, Juyong, Yao, Yuxin, Deng, Bailin (2021). Fast and robust iterative closest point. __IEEE Transactions on Pattern Analysis and Machine Intelligence__.
+* [[[Felzenszwalb2012]]] Felzenszwalb, Pedro F, Huttenlocher, Daniel P (2012). Distance transforms of sampled functions. __Theory of computing__.
+* [[[Kummerle2011]]] Kummerle, Rainer, Grisetti, Giorgio, Strasdat, Hauke, Konolige, Kurt, Burgard, Wolfram (2011). G2o: a general framework for graph optimization. __IEEE International Conference on Robotics and Automation (ICRA)__.
+* [[[Tsardoulias2016]]] Tsardoulias, Emmanouil G, Iliakopoulou, A, Kargakos, Andreas, Petrou, Loukas (2016). A review of global path planning methods for occupancy grid maps regardless of obstacle density. __Journal of Intelligent \& Robotic Systems__.
+* [[[Qi2020]]] Qi, Xianyu, Wang, Wei, Yuan, Mei, Wang, Yuliang, Li, Mingbo, Xue, Lin, Sun, Yingpin (2020). Building semantic grid maps for domestic robot navigation. __International Journal of Advanced Robotic Systems__.
+* [[[Cohen-Or1997]]] Cohen-Or, Daniel, Kaufman, Arie (1997). 3D line voxelization and connectivity control. __IEEE Computer Graphics and Applications__.
+* [[[Scherer2013]]] Scherer, Sebastian A, Kloss, Alina, Zell, Andreas (2013). Loop closure detection using depth images. __2013 European Conference on Mobile Robots__.
+* [[[Stachniss2005]]] Stachniss, Cyrill, Grisetti, Giorgio, Burgard, Wolfram (2005). Recovering particle diversity in a Rao-Blackwellized particle filter for SLAM after actively closing loops. __Proceedings of the 2005 IEEE International Conference on Robotics and Automation__.
+* [[[Qianhao2018]]] Qianhao, Zhang, Mai, Alexander, Menke, Joseph, Yang, Allen (2018). Loop closure detection with RGB-D feature pyramid siamese networks. __arXiv preprint arXiv:1811.09938__.
+* [[[Fortun2015]]] Fortun, Denis, Bouthemy, Patrick, Kervrann, Charles (2015). Optical flow modeling and computation: A survey. __Computer Vision and Image Understanding__.
+* [[[Zhou2018]]] Zhou, Yin, Tuzel, Oncel (2018). Voxelnet: End-to-end learning for point cloud based 3d object detection. __Proceedings of the IEEE conference on computer vision and pattern recognition__.
+* [[[Shi2019]]] Shi, Shaoshuai, Wang, Xiaogang, Li, Hongsheng (2019). Pointrcnn: 3d object proposal generation and detection from point cloud. __Proceedings of the IEEE/CVF conference on computer vision and pattern recognition__.
+* [[[Sithole2003]]] Sithole, George, Vosselman, George (2003). Automatic structure detection in a point-cloud of an urban landscape. __2003 2nd GRSS/ISPRS Joint Workshop on Remote Sensing and Data Fusion over Urban Areas__.
+* [[[Fernandes2021]]] Fernandes, Duarte, Silva, Ant\'onio, N\'evoa, Rafael, Sim\~oes, Cl\'audia, Gonzalez, Dibet, Guevara, Miguel, Novais, Paulo, Monteiro, Jo\~ao, Melo-Pinto, Pedro (2021). Point-cloud based 3D object detection and classification methods for self-driving applications: A survey and taxonomy. __Information Fusion__.
+* [[[Pavlov2018]]] Pavlov, Artem L, Ovchinnikov, Grigory WV, Derbyshev, Dmitry Yu, Tsetserukou, Dzmitry, Oseledets, Ivan V (2018). AA-ICP: Iterative closest point with Anderson acceleration. __2018 IEEE International Conference on Robotics and Automation (ICRA)__.
+* [[[Yang2020]]] Yang, Heng, Shi, Jingnan, Carlone, Luca (2020). Teaser: Fast and certifiable point cloud registration. __IEEE Transactions on Robotics__.
+* [[[Pottmann2004]]] Pottmann, Helmut, Leopoldseder, Stefan, Hofer, Michael (2004). Registration without ICP. __Computer Vision and Image Understanding__.
+* [[[Zinser2003]]] Zin\sser, Timo, Schmidt, Jochen, Niemann, Heinrich (2003). A refined ICP algorithm for robust 3-D correspondence estimation. __Proceedings 2003 international conference on image processing (Cat. No. 03CH37429)__.
+* [[[Chen1992]]] Chen, Yang, Medioni, G\'erard (1992). Object modelling by registration of multiple range images. __Image and vision computing__.
+* [[[Ulas2013]]] Ulas, C., Temeltas, H. (2013). 3D Multi-Layered Normal Distribution Transform for Fast and Long Range Scan Matching. __Journal of Intelligent \& Robotic Systems__.
+* [[[Saarinen2013]]] Saarinen, Jari P., Andreasson, Henrik, Stoyanov, Todor, Lilienthal, Achim J. (2013). 3D normal distributions transform occupancy maps: An efficient representation for mapping in dynamic environments. __The International Journal of Robotics Research__.
+* [[[Kung2021]]] Kung, Pou-Chun, Wang, Chieh-Chih, Lin, Wen-Chieh (2021). A normal distribution transform-based radar odometry designed for scanning and automotive radars. __2021 IEEE International Conference on Robotics and Automation (ICRA)__.
+* [[[Hata2015]]] Hata, Alberto Y, Wolf, Denis F (2015). Feature detection for vehicle localization in urban environments using a multilayer LIDAR. __IEEE Transactions on Intelligent Transportation Systems__.
+* [[[Shan2018]]] Shan, Tixiao, Englot, Brendan (2018). Lego-loam: Lightweight and ground-optimized lidar odometry and mapping on variable terrain. __2018 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)__.
+* [[[Rusu2008]]] Rusu, Radu Bogdan, Blodow, Nico, Marton, Zoltan Csaba, Beetz, Michael (2008). Aligning point cloud views using persistent feature histograms. __2008 IEEE/RSJ international conference on intelligent robots and systems__.
+* [[[Rusu2009a]]] Rusu, Radu Bogdan, Blodow, Nico, Beetz, Michael (2009). Fast point feature histograms (FPFH) for 3D registration. __2009 IEEE international conference on robotics and automation__.
+* [[[Pan2021]]] Pan, Yue, Xiao, Pengchuan, He, Yujie, Shao, Zhenlei, Li, Zesong (2021). MULLS: Versatile LiDAR SLAM via multi-metric linear least square. __2021 IEEE International Conference on Robotics and Automation (ICRA)__.
+* [[[Tang2015]]] Tang, Jian, Chen, Yuwei, Niu, Xiaoji, Wang, Li, Chen, Liang, Liu, Jingbin, Shi, Chuang, Hyypp\"a, Juha (2015). LiDAR scan matching aided inertial navigation system in GNSS-denied environments. __Sensors__.
+* [[[Qin2020]]] Qin, Chao, Ye, Haoyang, Pranata, Christian E, Han, Jun, Zhang, Shuyang, Liu, Ming (2020). Lins: A lidar-inertial state estimator for robust and efficient navigation. __2020 IEEE international conference on robotics and automation (ICRA)__.
+* [[[yang2019tightly]]] Yang, Yulin, Geneva, Patrick, Zuo, Xingxing, Eckenhoff, Kevin, Liu, Yong, Huang, Guoquan (2019). Tightly-coupled aided inertial navigation with point and plane features. __2019 International Conference on Robotics and Automation (ICRA)__.
+* [[[liu2018implementation]]] Liu, Yue, Liu, Fei, Gao, Yang, Zhao, Lin (2018). Implementation and analysis of tightly coupled global navigation satellite system precise point positioning/inertial navigation system (GNSS PPP/INS) with insufficient satellites for land vehicle navigation. __Sensors__.
+* [[[kong2015tightly]]] Kong, Xianglong, Wu, Wenqi, Zhang, Lilian, Wang, Yujie (2015). Tightly-coupled stereo visual-inertial navigation using point and line features. __Sensors__.
+* [[[Soloviev2008]]] Soloviev, Andrey (2008). Tight coupling of GPS, laser scanner, and inertial measurements for navigation in urban environments. __2008 IEEE/ION Position, Location and Navigation Symposium__.
+* [[[Shi2012]]] Shi, Yun, Ji, Shunping, Shi, Zhongchao, Duan, Yulin, Shibasaki, Ryosuke (2012). GPS-supported visual SLAM with a rigorous sensor model for a panoramic camera in outdoor environments. __Sensors__.
+* [[[Schleicher2009]]] Schleicher, David, Bergasa, Luis M, Oca\~na, Manuel, Barea, Rafael, L\'opez, Elena (2009). Real-time hierarchical GPS aided visual SLAM on urban environments. __2009 IEEE International Conference on Robotics and Automation__.
+* [[[Sherman1950]]] Sherman, Jack, Morrison, Winifred J (1950). Adjustment of an inverse matrix corresponding to a change in one element of a given matrix. __The Annals of Mathematical Statistics__.
+* [[[Shan2020]]] Shan, Tixiao, Englot, Brendan, Meyers, Drew, Wang, Wei, Ratti, Carlo, Rus, Daniela (2020). Lio-sam: Tightly-coupled lidar inertial odometry via smoothing and mapping. __2020 IEEE/RSJ international conference on intelligent robots and systems (IROS)__.
+* [[[Shan2021]]] Shan, Tixiao, Englot, Brendan, Ratti, Carlo, Rus, Daniela (2021). Lvi-sam: Tightly-coupled lidar-visual-inertial odometry via smoothing and mapping. __2021 IEEE international conference on robotics and automation (ICRA)__.
+* [[[Campos2021]]] Campos, Carlos, Elvira, Richard, Rodr\'\iguez, Juan J G\'omez, Montiel, Jos\'e MM, Tard\'os, Juan D (2021). Orb-slam3: An accurate open-source library for visual, visual--inertial, and multimap slam. __IEEE Transactions on Robotics__.
+* [[[Gao2021]]] Gao, Xiang, Wang, Qi, Gu, Hao, Zhang, Fang, Peng, Guoqi, Si, Yiwen, Li, Xiaofei (2021). Fully automatic large-scale point cloud mapping for low-speed self-driving vehicles in unstructured environments. __2021 IEEE Intelligent Vehicles Symposium (IV)__.
+* [[[Wolcott2017]]] Wolcott, Ryan W, Eustice, Ryan M (2017). Robust LIDAR localization using multiresolution Gaussian mixture maps for autonomous driving. __The International Journal of Robotics Research__.
+* [[[Wolcott2015]]] Wolcott, Ryan W, Eustice, Ryan M (2015). Fast LIDAR localization using multiresolution Gaussian mixture maps. __2015 IEEE international conference on robotics and automation (ICRA)__.
+* [[[Wan2018]]] Wan, Guowei, Yang, Xiaolong, Cai, Renlan, Li, Hao, Zhou, Yao, Wang, Hao, Song, Shiyu (2018). Robust and precise vehicle localization based on multi-sensor fusion in diverse city scenes. __2018 IEEE international conference on robotics and automation (ICRA)__.

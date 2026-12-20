@@ -1,0 +1,1323 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-04]]
+== 사전 적분
+
+<<ch-03,3장>>에서는 IMU 데이터의 관측 모델과 기본적인 필터링 기법을 살펴보았습니다. ESKF에서는 두 GNSS 관측값 사이의 IMU 데이터를 적분하여 예측 과정으로 사용합니다. 이 방식은 IMU 데이터를 **일회성**으로 취급합니다. 즉, 현재 추정값에 IMU 데이터를 적분한 뒤 관측 데이터로 추정값을 갱신합니다. 분명히 이 방법은 현재 상태 추정값에 의존합니다. 그렇다면 상태 변수가 바뀔 때 이 IMU 데이터를 재사용할 수는 없을까요? 물리적인 관점에서 볼 때 IMU는 두 시점 사이의 차량 **각도 변화**와 **속도 변화**를 반영합니다. IMU 계산을 **현재 상태 추정값**과 독립적으로 만들고 싶다면 알고리즘적으로 어떻게 처리해야 할까요? 이것이 바로 이번 장에서 다룰 주제입니다.
+
+이번 장에서는 매우 널리 쓰이는 IMU 데이터 처리 기법인 **사전 적분(pre-integration)** <<Forster2015>>을 소개합니다. 기존의 IMU 운동학 적분과 달리, 사전 적분은 일정 시간 동안의 IMU 측정 데이터를 누적하여 상태 변수와 독립적인 사전 적분 측정값을 구성할 수 있습니다. 비유하자면, ESKF는 **음식을 한 입씩 바로 떠먹는 것**과 같고, 사전 적분은 **냄비에서 음식을 그릇에 미리 덜어 두었다가 한꺼번에 먹는 것**과 같습니다. 그릇의 크기를 얼마나 크게 할지, 한 번에 먹기 전에 몇 번이나 덜어 담을지는 상황에 따라 유연하게 결정할 수 있습니다. LIO든 VIO든, 사전 적분은 강결합 IMU 시스템에서 사실상의 표준 기법으로 자리 잡았습니다 <<Chang2020>> <<Yuan2019>> <<Eckenhoff2019>>. 다만 기존의 ESKF 예측 과정보다 원리가 조금 더 복잡합니다. 이제부터 사전 적분의 기본 원리를 유도하고, 이전 장과 동일한 문제를 푸는 사전 적분 기반 시스템을 직접 구현해 보겠습니다. 이번 장의 내용은 이후 여러 장의 선수 지식이므로 확실하게 익혀 두시기 바랍니다.
+
+=== IMU 상태의 사전 적분
+
+==== 사전 적분의 정의
+
+먼저 IMU의 운동학 모델부터 다시 출발하겠습니다. IMU 시스템에서는 회전 latexmath:[\mathbf{R}], 병진(위치) latexmath:[\mathbf{p}], 각속도 latexmath:[\boldsymbol{\omega}], 선속도 latexmath:[\mathbf{v}], 가속도 latexmath:[\mathbf{a}]의 다섯 가지 변수를 다룹니다. <<ch-02,2장>>에서 소개한 운동학에 따라 이 변수들 사이의 관계는 다음과 같이 쓸 수 있습니다 <<Murray2017>>.
+
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{R}} &= \mathbf{R} \boldsymbol{\omega}^\wedge, \\
+\dot{\mathbf{p}} &= \mathbf{v}, \\
+\dot{\mathbf{v}} &= \mathbf{a}.
+\end{aligned}
+++++
+
+시간 구간 latexmath:[t]부터 latexmath:[t+\Delta t]까지 위 식에 오일러 적분을 적용하면 다음을 얻습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{R}(t+\Delta t) &= \mathbf{R}(t) \mathrm{Exp}(\boldsymbol{\omega}(t)\Delta t), \\
+\mathbf{v}(t+\Delta t) &= \mathbf{v}(t) + \mathbf{a}(t)\Delta t, \\
+\mathbf{p}(t+\Delta t) &= \mathbf{p}(t) + \mathbf{v}(t)\Delta t + \frac{1}{2}\mathbf{a}(t)\Delta t^2.
+\end{aligned}
+++++
+
+여기서 각속도와 가속도는 IMU로 측정할 수 있지만 잡음과 중력의 영향을 받습니다. 측정값을 각각 latexmath:[\tilde{\boldsymbol{\omega}}]와 latexmath:[\tilde{\mathbf{a}}]라 하면 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\tilde{\boldsymbol{\omega}}(t) &= \boldsymbol{\omega}(t) + \mathbf{b}_g(t) + \boldsymbol{\eta}_g(t), \\
+\tilde{\mathbf{a}}(t) &= \mathbf{R}^\top (\mathbf{a}(t) - \mathbf{g}) + \mathbf{b}_a(t) + \boldsymbol{\eta}_a(t),
+\end{aligned}
+++++
+
+여기서 latexmath:[\mathbf{b}_g, \mathbf{b}_a]는 자이로스코프와 가속도계의 바이어스이고, latexmath:[\boldsymbol{\eta}_a, \boldsymbol{\eta}_g]는 가우시안 측정 잡음입니다. 이를 위 운동학 식에 대입하면 측정값과 상태 변수 사이의 관계식을 얻습니다.
+
+[[eq-kinematics-delta-t,이산 운동학 식]]
+[stem]
+++++
+\begin{aligned}
+\mathbf{R}(t+\Delta t) &= \mathbf{R}(t) \mathrm{Exp}\left((\tilde{\boldsymbol{\omega}} - \mathbf{b}_g(t) - \boldsymbol{\eta}_{gd}(t))\Delta t\right), \\
+\mathbf{v}(t+\Delta t) &= \mathbf{v}(t) + \mathbf{g}\Delta t + \mathbf{R}(t)(\tilde{\mathbf{a}} - \mathbf{b}_a(t) - \boldsymbol{\eta}_{ad}(t))\Delta t, \\
+\mathbf{p}(t+\Delta t) &= \mathbf{p}(t) + \mathbf{v}(t)\Delta t + \frac{1}{2}\mathbf{g}\Delta t^2 + \frac{1}{2}\mathbf{R}(t)(\tilde{\mathbf{a}} - \mathbf{b}_a(t) - \boldsymbol{\eta}_{ad}(t))\Delta t^2,
+\end{aligned}
+++++
+
+여기서 latexmath:[\boldsymbol{\eta}_{gd}, \boldsymbol{\eta}_{ad}]는 이산화된 랜덤 워크 잡음입니다 <<Crassidis2006>>.
+
+[stem]
+++++
+\begin{aligned}
+\mathrm{Cov}(\boldsymbol{\eta}_{gd}(t)) &= \frac{1}{\Delta t} \mathrm{Cov}(\boldsymbol{\eta}_g(t)), \\
+\mathrm{Cov}(\boldsymbol{\eta}_{ad}(t)) &= \frac{1}{\Delta t} \mathrm{Cov}(\boldsymbol{\eta}_a(t)).
+\end{aligned}
+++++
+
+지금까지의 과정은 이미 IMU 측정 및 잡음 방정식에서 살펴본 내용입니다. 물론 이 제약식들을 그대로 사용해 그래프 최적화를 구성하고 IMU 관련 문제를 풀 수도 있습니다. 하지만 이 식들은 극히 짧은 시간 간격을 다루며 단일 IMU 측정값만 포함합니다. 다시 말해, IMU 측정 주기가 너무 높습니다. IMU 측정값이 들어올 때마다 최적화 과정을 호출하는 것은 계산 자원의 낭비이므로, 이 측정값들을 묶어서 한 번에 처리하는 편이 훨씬 바람직합니다.
+
+이제 키프레임 사이에서 IMU 사전 적분을 수행하는 방법을 살펴보겠습니다. 이산 시점 latexmath:[i]와 latexmath:[j] 사이의 IMU 데이터를 누적한다고 가정해 보겠습니다. 이 구간은 수 초에 이를 수도 있습니다. 이렇게 누적된 관측값을 **사전 적분(pre-integration)**이라 부릅니다 <<Lupton2011>>. 물론 <<ch-02,2장>>에서 소개한 것처럼 서로 다른 형태의 운동학을 사용하면 사전 적분의 형태도 달라집니다 <<Qin2018>>. 이 책에서는 주로 latexmath:[\mathrm{SO}(3)+\mathbf{t}] 방식을 사용하여 사전 적분을 유도합니다. 따라서 시점 latexmath:[i]에서 latexmath:[j]까지 <<eq-kinematics-delta-t>>을 누적하면 다음을 얻습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{R}_j &= \mathbf{R}_i \prod_{k=i}^{j-1} \left(\mathrm{Exp}\left(\left(\tilde{\boldsymbol{\omega}}_k - \mathbf{b}_{g,k} - \boldsymbol{\eta}_{gd,k}\right)\Delta t\right)\right), \\
+\mathbf{v}_j &= \mathbf{v}_i + \mathbf{g}\Delta t_{ij} + \sum_{k=i}^{j-1} \mathbf{R}_k (\tilde{\mathbf{a}}_k - \mathbf{b}_{a,k} - \boldsymbol{\eta}_{ad,k})\Delta t, \\
+\mathbf{p}_j &= \mathbf{p}_i + \sum_{k=i}^{j-1} \mathbf{v}_k \Delta t + \frac{1}{2}\sum_{k=i}^{j-1} \mathbf{g}\Delta t^2 + \frac{1}{2}\sum_{k=i}^{j-1} \mathbf{R}_k (\tilde{\mathbf{a}}_k - \mathbf{b}_{a,k} - \boldsymbol{\eta}_{ad,k})\Delta t^2,
+\end{aligned}
+++++
+
+여기서 latexmath:[\Delta t_{ij} = \sum_{k=i}^{j-1}\Delta t]는 누적 시간입니다. 시점 latexmath:[i]의 상태와 모든 측정값이 주어지면 이 식을 통해 시점 latexmath:[j]의 상태를 추론할 수 있습니다. 물론 이는 <<eq-kinematics-delta-t>>의 누적 형태일 뿐 근본적인 차이는 없습니다. 이것이 바로 ESKF의 예측 과정과 동일한 기존의 **직접 적분(direct integration)**입니다.
+
+직접 적분의 단점은 상태 변수에 의존하는 과정을 기술한다는 점입니다. 시점 latexmath:[i]의 상태를 최적화하면 시점 latexmath:[i+1, i+2, \ldots, j-1]의 상태도 함께 바뀌므로 이 적분을 처음부터 다시 계산해야 합니다 <<Leutenegger2015>>. 이는 매우 번거롭습니다. 이 문제를 해결하기 위해 위 식을 살짝 변형하여 IMU 측정값은 한쪽에, 상태 변수는 반대쪽에 모이도록 만들어 보겠습니다. 이를 위해 상대 운동량을 다음과 같이 정의합니다.
+
+[[eq-def-preintegration,사전 적분 정의식]]
+[stem]
+++++
+\begin{aligned}
+\Delta \mathbf{R}_{ij} &\triangleq \mathbf{R}_i^\top \mathbf{R}_j = \prod_{k=i}^{j-1} \mathrm{Exp}\left(\left(\tilde{\boldsymbol{\omega}}_k - \mathbf{b}_{g,k} - \boldsymbol{\eta}_{gd,k}\right)\Delta t\right), \\
+\Delta \mathbf{v}_{ij} &\triangleq \mathbf{R}_i^\top (\mathbf{v}_j - \mathbf{v}_i - \mathbf{g}\Delta t_{ij}) = \sum_{k=i}^{j-1} \Delta \mathbf{R}_{ik} (\tilde{\mathbf{a}}_k - \mathbf{b}_{a,k} - \boldsymbol{\eta}_{ad,k})\Delta t, \\
+\Delta \mathbf{p}_{ij} &\triangleq \mathbf{R}_i^\top \left(\mathbf{p}_j - \mathbf{p}_i - \mathbf{v}_i \Delta t_{ij} - \frac{1}{2}\mathbf{g}\Delta t_{ij}^2\right) \\
+&= \sum_{k=i}^{j-1} \left[\Delta \mathbf{v}_{ik}\Delta t + \frac{1}{2}\Delta \mathbf{R}_{ik}\left(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,k} - \boldsymbol{\eta}_{ad,k}\right)\Delta t^2\right].
+\end{aligned}
+++++
+
+이 변형은 본질적으로 시점 latexmath:[i]에서 latexmath:[j]까지의 일종의 "차이"를 계산하는 것입니다. latexmath:[\mathbf{p}, \mathbf{v}, \mathbf{R}] 형태로 표기하기는 했지만, 실제 변위·속도·회전이라는 직접적인 물리량이 아니라 인위적으로 정의된 변수입니다. 이 정의는 계산상 몇 가지 흥미로운 성질을 지닙니다.
+
+. 시점 latexmath:[i]에서 출발할 때는 세 양이 모두 0입니다. 시점 latexmath:[i+1]에서는 latexmath:[\Delta \mathbf{R}_{i,i+1}, \Delta \mathbf{v}_{i,i+1}, \Delta \mathbf{p}_{i,i+1}]을 계산합니다. 시점 latexmath:[i+2]에서는 이 식들이 누적 곱 또는 누적 합 형태이므로, 시점 latexmath:[i]와 latexmath:[i+1]의 결과에 시점 latexmath:[i+2]의 측정값만 더하면 됩니다. 이는 계산 측면에서 큰 편의를 제공하며, 나중에 각종 야코비안 행렬을 계산할 때도 매우 유리합니다.
+. 등호의 가장 오른쪽 변을 보면 위의 모든 계산이 latexmath:[\mathbf{R}, \mathbf{v}, \mathbf{p}] 값과 무관합니다. 따라서 이 상태 추정값이 변하더라도 IMU 적분량을 다시 계산할 필요가 없습니다.
+. 다만 바이어스 latexmath:[\mathbf{b}_{a,k}]나 latexmath:[\mathbf{b}_{g,k}]가 바뀌면 이론적으로는 위 식을 다시 계산해야 합니다. 하지만 이 경우에도 "**재계산**" 대신 "**보정(correction)**"이라는 아이디어로 사전 적분량을 조정할 수 있습니다.
+. 사전 적분량은 직접적인 물리적 의미를 갖지 않습니다. latexmath:[\Delta \mathbf{v}, \Delta \mathbf{p}] 같은 기호를 사용하지만 두 속도나 위치의 단순한 편차가 아니라 그렇게 정의된 변수일 뿐입니다. 물론 차원(단위) 측면에서는 각도, 속도, 변위에 대응합니다.
+. 마찬가지로 사전 적분량이 직접적인 물리량이 아니므로, 이 "측정 모델"의 잡음 역시 원래의 IMU 잡음으로부터 유도해야 합니다.
+
+이러한 논의를 바탕으로 이제 사전 적분 측정 모델, 잡음 모델, 그리고 다양한 상태 변수에 대한 야코비안을 **효율적으로** 계산하는 방법을 소개하겠습니다.
+
+==== 사전 적분 측정 모델
+
+앞선 논의에서 보았듯 사전 적분에는 본질적으로 IMU 바이어스 항이 포함되어 있어 현재 바이어스 추정값에 의존할 수밖에 없습니다. 이 의존성을 다루기 위해 사전 적분 정의에 다음과 같은 실용적인 가정을 도입합니다.
+
+. 먼저 시점 latexmath:[i]의 바이어스가 **고정**되어 있으며 사전 적분 계산 구간 전체에서 일정하다고 가정합니다.
+. 바이어스 항에 대한 사전 적분의 1차 선형화 모델을 구성합니다. 즉, 바이어스의 고차 항을 무시합니다.
+. 바이어스 추정값이 바뀌면 이 선형 모델을 사용해 사전 적분을 **보정**합니다.
+
+먼저 시점 latexmath:[i]의 바이어스 추정값을 고정하여 사전 적분의 잡음을 분석해 보겠습니다. 그래프 최적화와 필터 기법 모두 측정값의 잡음 수준을 알아야 합니다. 상대적으로 단순한 회전부터 시작하겠습니다. BCH 전개를 사용하면 다음과 같이 근사할 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\Delta \mathbf{R}_{ij} &= \prod_{k=i}^{j-1} \underbrace{\mathrm{Exp}\left(\left(\tilde{\boldsymbol{\omega}}_k - \mathbf{b}_{g,i} - \boldsymbol{\eta}_{gd,k}\right)\Delta t\right)}_{\text{BCH 적용}: \approx \mathrm{Exp}\left((\tilde{\boldsymbol{\omega}}_k - \mathbf{b}_{g,i})\Delta t\right) \mathrm{Exp}\left(-\mathbf{J}_{r,k}\boldsymbol{\eta}_{gd,k}\Delta t\right)}, \\
+&\approx \prod_{k=i}^{j-1} \left[\mathrm{Exp}\left((\tilde{\boldsymbol{\omega}}_k - \mathbf{b}_{g,i})\Delta t\right) \mathrm{Exp}\left(-\mathbf{J}_{r,k}\boldsymbol{\eta}_{gd,k}\Delta t\right)\right].
+\end{aligned}
+++++
+
+이 식에서 잡음 항을 분리해 **사전 적분 회전 측정값** latexmath:[\Delta \tilde{\mathbf{R}}_{ij}]을 정의하고자 합니다. 앞선 IMU 측정값과 마찬가지로 측정값에는 latexmath:[\tilde{(\cdot)}] 기호를 붙입니다.
+
+[[eq-def-of-delta-R-obs,사전 적분 회전 측정값]]
+[stem]
+++++
+\Delta \tilde{\mathbf{R}}_{ij} = \prod_{k=i}^{j-1} \mathrm{Exp}\left((\tilde{\boldsymbol{\omega}}_k - \mathbf{b}_{g,i})\Delta t\right).
+++++
+
+이 모델은 모든 latexmath:[k \in (i, j)]에 대해 latexmath:[\Delta \tilde{\mathbf{R}}_{kj}]를 정의하는 데도 사용할 수 있습니다. 이 영리한 정의를 이용하면 위 식을 다음과 같이 다시 쓸 수 있습니다.
+
+[[eq-approx-delta-R,회전 사전 적분 전개식]]
+[stem]
+++++
+\begin{aligned}
+\Delta \mathbf{R}_{ij} &= \underbrace{\mathrm{Exp}\left((\tilde{\boldsymbol{\omega}}_i - \mathbf{b}_{g,i})\Delta t\right)}_{\Delta\tilde{\mathbf{R}}_{i,i+1}} \mathrm{Exp}\left(-\mathbf{J}_{r,i}\boldsymbol{\eta}_{gd,i}\Delta t\right)
+\underbrace{\mathrm{Exp}\left((\tilde{\boldsymbol{\omega}}_{i+1} - \mathbf{b}_{g,i})\Delta t\right)}_{\Delta\tilde{\mathbf{R}}_{i+1,i+2}} \mathrm{Exp}\left(-\mathbf{J}_{r,i+1}\boldsymbol{\eta}_{gd,i+1}\Delta t\right) \cdots, \\
+&= \Delta\tilde{\mathbf{R}}_{i,i+1} \underbrace{\mathrm{Exp}\left(-\mathbf{J}_{r,i}\boldsymbol{\eta}_{gd,i}\Delta t\right)\Delta\tilde{\mathbf{R}}_{i+1,i+2}}_{=\Delta\tilde{\mathbf{R}}_{i+1,i+2}\mathrm{Exp}\left(-\Delta\tilde{\mathbf{R}}_{i+1,i+2}^\top \mathbf{J}_{r,i}\boldsymbol{\eta}_{gd,i}\Delta t\right)} \mathrm{Exp}\left(-\mathbf{J}_{r,i+1}\boldsymbol{\eta}_{gd,i+1}\Delta t\right) \cdots, \\
+&= \Delta\tilde{\mathbf{R}}_{i,i+2} \mathrm{Exp}\left(-\Delta\tilde{\mathbf{R}}_{i+1,i+2}^\top \mathbf{J}_{r,i}\boldsymbol{\eta}_{gd,i}\Delta t\right) \mathrm{Exp}\left(-\mathbf{J}_{r,i+1}\boldsymbol{\eta}_{gd,i+1}\Delta t\right) \Delta\tilde{\mathbf{R}}_{i+2,i+3} \cdots .
+\end{aligned}
+++++
+
+수반(adjoint) 성질을 반복적으로 적용해 관측 항은 왼쪽으로, 잡음 항은 오른쪽으로 이동시키고 잡음 항 내부의 latexmath:[\Delta \tilde{\mathbf{R}}] 항을 하나로 합치면 다음을 얻습니다.
+
+[[eq-def-of-delta-R,회전 사전 적분 및 잡음 분리식]]
+[stem]
+++++
+\begin{aligned}
+\Delta \mathbf{R}_{ij} &= \Delta \tilde{\mathbf{R}}_{ij} \prod_{k=i}^{j-1} \mathrm{Exp}\left(-\Delta \tilde{\mathbf{R}}_{k+1,j}^\top \mathbf{J}_{r,k}\boldsymbol{\eta}_{gd,k}\Delta t\right), \\
+&\triangleq \Delta \tilde{\mathbf{R}}_{ij} \mathrm{Exp}(-\delta \boldsymbol{\phi}_{ij}).
+\end{aligned}
+++++
+
+편의를 위해 오른쪽 변 전체를 하나의 잡음 항으로 정의했습니다. 이 잡음 항의 크기는 뒤에서 분석하겠습니다.
+
+다음으로 속도 부분을 살펴보겠습니다. <<eq-def-preintegration>>의 형태는 그대로 두고 앞서 정의한 latexmath:[\Delta \tilde{\mathbf{R}}_{ij}]을 대입합니다.
+
+[stem]
+++++
+\begin{aligned}
+\Delta \mathbf{v}_{ij} &= \sum_{k=i}^{j-1} \Delta \mathbf{R}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i} - \boldsymbol{\eta}_{ad,k})\Delta t, \\
+&= \sum_{k=i}^{j-1} \Delta \tilde{\mathbf{R}}_{ik} \underbrace{\mathrm{Exp}(-\delta \boldsymbol{\phi}_{ik})}_{\approx \mathbf{I} - \delta \boldsymbol{\phi}_{ik}^\wedge} (\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i} - \boldsymbol{\eta}_{ad,k})\Delta t, \\
+&= \sum_{k=i}^{j-1} \Delta \tilde{\mathbf{R}}_{ik} (\mathbf{I} - \delta \boldsymbol{\phi}_{ik}^\wedge)(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i} - \boldsymbol{\eta}_{ad,k})\Delta t.
+\end{aligned}
+++++
+
+2차 잡음 항을 무시하고 **사전 적분 속도 측정값**을 다음과 같이 정의합니다.
+
+[stem]
+++++
+\Delta \tilde{\mathbf{v}}_{ij} = \sum_{k=i}^{j-1} \Delta \tilde{\mathbf{R}}_{ik} (\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})\Delta t.
+++++
+
+그러면 위 식은 다음과 같이 간단히 정리됩니다.
+
+[[eq-def-of-delta-v,속도 사전 적분 및 잡음 분리식]]
+[stem]
+++++
+\begin{aligned}
+\Delta \mathbf{v}_{ij} &= \sum_{k=i}^{j-1} \left[\underbrace{\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})\Delta t}_{\text{누적되는 항}} + \Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{ik}\Delta t - \Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t\right], \\
+&= \Delta \tilde{\mathbf{v}}_{ij} + \sum_{k=i}^{j-1} \left[\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{ik}\Delta t - \Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t\right], \\
+&= \Delta \tilde{\mathbf{v}}_{ij} - \delta \mathbf{v}_{ij}.
+\end{aligned}
+++++
+
+마찬가지로 latexmath:[\delta \mathbf{v}_{ij}] 역시 정의된 잡음 항이며, 그 크기는 뒤에서 분석하겠습니다.
+
+마지막으로 병진(위치) 성분에도 같은 방식을 적용합니다. <<eq-def-of-delta-R>>과 <<eq-def-of-delta-v>>을 위치 정의식에 대입하면 다음을 얻습니다.
+
+[stem]
+++++
+\begin{aligned}
+\Delta \mathbf{p}_{ij} &= \sum_{k=i}^{j-1} \left[\Delta \mathbf{v}_{ik}\Delta t + \frac{1}{2}\Delta \mathbf{R}_{ik}\left(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i} - \boldsymbol{\eta}_{ad,k}\right)\Delta t^2\right], \\
+&= \sum_{k=i}^{j-1} \left[(\Delta \tilde{\mathbf{v}}_{ik} - \delta \mathbf{v}_{ik})\Delta t + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}\underbrace{\mathrm{Exp}(-\delta \boldsymbol{\phi}_{ik})}_{\mathbf{I} - \delta \boldsymbol{\phi}_{ik}^\wedge}\left(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i} - \boldsymbol{\eta}_{ad,k}\right)\Delta t^2\right], \\
+&\approx \sum_{k=i}^{j-1} \left[(\Delta \tilde{\mathbf{v}}_{ik} - \delta \mathbf{v}_{ik})\Delta t + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}(\mathbf{I} - \delta \boldsymbol{\phi}_{ik}^\wedge)(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})\Delta t^2 - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t^2\right], \\
+&\approx \sum_{k=i}^{j-1} \left[\Delta \tilde{\mathbf{v}}_{ik}\Delta t + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})\Delta t^2 - \delta \mathbf{v}_{ik}\Delta t + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{ik}\Delta t^2 \right. \\
+&\qquad\qquad \left. - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t^2\right].
+\end{aligned}
+++++
+
+세 번째 줄에서 네 번째 줄로 전개할 때 2차 잡음 항을 무시했습니다. 이전과 마찬가지로 **사전 적분 위치 측정값**을 다음과 같이 정의합니다.
+
+[stem]
+++++
+\Delta \tilde{\mathbf{p}}_{ij} = \sum_{k=i}^{j-1} \left[\Delta \tilde{\mathbf{v}}_{ik}\Delta t + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})\Delta t^2\right].
+++++
+
+그러면 앞선 식은 다음과 같이 쓸 수 있습니다.
+
+[[eq-def-of-delta-p,위치 사전 적분 및 잡음 분리식]]
+[stem]
+++++
+\begin{aligned}
+\Delta \mathbf{p}_{ij} &= \Delta \tilde{\mathbf{p}}_{ij} + \sum_{k=i}^{j-1} \left[-\delta \mathbf{v}_{ik}\Delta t + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{ik}\Delta t^2 - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t^2\right], \\
+&\triangleq \Delta \tilde{\mathbf{p}}_{ij} - \delta \mathbf{p}_{ij}.
+\end{aligned}
+++++
+
+이렇게 <<eq-def-of-delta-R>>, <<eq-def-of-delta-v>>, <<eq-def-of-delta-p>>은 세 가지 사전 적분 측정값과 그에 대응하는 잡음 항을 함께 정의합니다. 이를 원래의 정의식인 <<eq-def-preintegration>>에 다시 대입하면 다음과 같이 간결하게 정리됩니다.
+
+[stem]
+++++
+\begin{aligned}
+\Delta \tilde{\mathbf{R}}_{ij} &= \mathbf{R}_i^\top \mathbf{R}_j \mathrm{Exp}(\delta \boldsymbol{\phi}_{ij}), \\
+\Delta \tilde{\mathbf{v}}_{ij} &= \mathbf{R}_i^\top \left(\mathbf{v}_j - \mathbf{v}_i - \mathbf{g}\Delta t_{ij}\right) + \delta \mathbf{v}_{ij}, \\
+\Delta \tilde{\mathbf{p}}_{ij} &= \mathbf{R}_i^\top \left(\mathbf{p}_j - \mathbf{p}_i - \mathbf{v}_i \Delta t_{ij} - \frac{1}{2}\mathbf{g}\Delta t_{ij}^2\right) + \delta \mathbf{p}_{ij}.
+\end{aligned}
+++++
+
+이 수식은 지금까지의 논의를 요약하며 사전 적분의 핵심 장점을 잘 보여 줍니다.
+
+. 왼쪽 변은 센서 데이터를 적분해 얻을 수 있는 관측량을 나타내고, 오른쪽 변은 상태 변수로부터 유도된 예측값에 확률 잡음 항을 더하거나(또는 곱하여) 나타냅니다.
+. 왼쪽 변의 정의는 구현에 매우 적합합니다. latexmath:[\Delta \tilde{\mathbf{R}}_{ik}]은 IMU 측정값만으로 구할 수 있고, latexmath:[\Delta \tilde{\mathbf{v}}_{ik}]은 시점 latexmath:[k]의 IMU 측정값과 latexmath:[\Delta \tilde{\mathbf{R}}_{ik}]으로 계산할 수 있으며, latexmath:[\Delta \tilde{\mathbf{p}}_{ik}]은 앞의 두 값으로부터 계산할 수 있습니다. 더욱이 정의가 누적 형태이므로, 시점 latexmath:[k]의 사전 적분 측정값을 알고 있다면 새로운 센서 측정값만으로 시점 latexmath:[k+1]의 값을 손쉽게 갱신할 수 있습니다.
+. 오른쪽 변의 관점에서는 시점 latexmath:[i]와 latexmath:[j]의 상태 변수로 측정값을 쉽게 예측할 수 있으므로, 최소제곱 최적화를 위한 오차 함수를 구성할 수 있습니다. 이제 남은 질문은 다음과 같습니다. 사전 적분 잡음은 평균이 0인 가우시안 분포를 따르는가? 그렇다면 공분산은 얼마인가? 그리고 원래의 IMU 고유 잡음과는 어떤 관계가 있는가?
+
+이제 이 질문들에 답해 보겠습니다.
+
+먼저 속도 성분을 살펴보겠습니다. 회전 부분과 마찬가지로 속도 잡음 역시 가우시안 잡음 변수들의 선형 결합으로 표현할 수 있습니다.
+
+[stem]
+++++
+\delta \mathbf{v}_{ij} \approx \sum_{k=i}^{j-1} \left[-\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{ik}\Delta t + \Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t\right].
+++++
+
+이를 누적(재귀) 형태로도 쓸 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\delta \mathbf{v}_{ij} &= \sum_{k=i}^{j-1} \left[-\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{ik}\Delta t + \Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t\right], \\
+&= \sum_{k=i}^{j-2} \left[-\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{ik}\Delta t + \Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t\right] \\
+&\qquad - \Delta \tilde{\mathbf{R}}_{i,j-1}(\tilde{\mathbf{a}}_{j-1} - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{i,j-1}\Delta t + \Delta \tilde{\mathbf{R}}_{i,j-1}\boldsymbol{\eta}_{ad,j-1}\Delta t, \\
+&= \delta \mathbf{v}_{i,j-1} - \Delta \tilde{\mathbf{R}}_{i,j-1}(\tilde{\mathbf{a}}_{j-1} - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{i,j-1}\Delta t + \Delta \tilde{\mathbf{R}}_{i,j-1}\boldsymbol{\eta}_{ad,j-1}\Delta t.
+\end{aligned}
+++++
+
+따라서 latexmath:[\delta \mathbf{v}_{ij}]의 공분산도 누적 계수를 바탕으로 결정할 수 있습니다.
+
+병진(위치) 성분에도 같은 처리를 적용할 수 있습니다. 위치 잡음의 누적 형태를 바로 제시하겠습니다.
+
+[stem]
+++++
+\begin{aligned}
+\delta \mathbf{p}_{ij} &= \sum_{k=i}^{j-1} \left[\delta \mathbf{v}_{ik}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{ik}\Delta t^2 + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t^2\right], \\
+&= \sum_{k=i}^{j-2} \left[\delta \mathbf{v}_{ik}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{ik}\Delta t^2 + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}\boldsymbol{\eta}_{ad,k}\Delta t^2\right] \\
+&\qquad + \delta \mathbf{v}_{i,j-1}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{i,j-1}(\tilde{\mathbf{a}}_{j-1} - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{i,j-1}\Delta t^2 + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{i,j-1}\boldsymbol{\eta}_{ad,j-1}\Delta t^2, \\
+&= \delta \mathbf{p}_{i,j-1} + \delta \mathbf{v}_{i,j-1}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{i,j-1}(\tilde{\mathbf{a}}_{j-1} - \mathbf{b}_{a,i})^\wedge \delta \boldsymbol{\phi}_{i,j-1}\Delta t^2 + \frac{1}{2}\Delta \tilde{\mathbf{R}}_{i,j-1}\boldsymbol{\eta}_{ad,j-1}\Delta t^2.
+\end{aligned}
+++++
+
+이로써 잡음 항을 시점 latexmath:[j-1]에서 시점 latexmath:[j]로 전파하는 식을 유도했습니다. 행렬 표기를 선호하는 독자를 위해 이 식을 행렬 형태로 깔끔하게 정리해 보겠습니다. 편의를 위해 세 잡음 항을 하나로 묶고,
+
+[stem]
+++++
+\boldsymbol{\eta}_{ik} = \begin{bmatrix}
+\delta \boldsymbol{\phi}_{ik} \\
+\delta \mathbf{v}_{ik} \\
+\delta \mathbf{p}_{ik}
+\end{bmatrix},
+++++
+
+IMU 측정 잡음 벡터를 다음과 같이 정의하면,
+
+[stem]
+++++
+\boldsymbol{\eta}_{d,j} = \begin{bmatrix}
+\boldsymbol{\eta}_{gd,j} \\
+\boldsymbol{\eta}_{ad,j}
+\end{bmatrix},
+++++
+
+latexmath:[\boldsymbol{\eta}_{i,j-1}]에서 latexmath:[\boldsymbol{\eta}_{i,j}]로의 재귀식은 다음과 같이 쓸 수 있습니다.
+
+[stem]
+++++
+\boldsymbol{\eta}_{ij} = \mathbf{A}_{j-1}\boldsymbol{\eta}_{i,j-1} + \mathbf{B}_{j-1}\boldsymbol{\eta}_{d,j-1},
+++++
+
+여기서 계수 행렬 latexmath:[\mathbf{A}_{j-1}]과 latexmath:[\mathbf{B}_{j-1}]은 다음과 같습니다.
+
+[[eq-preinteg-update-cov,잡음 전파 계수 행렬]]
+[stem]
+++++
+\mathbf{A}_{j-1} = \begin{bmatrix}
+\Delta \tilde{\mathbf{R}}_{j-1,j}^\top & \mathbf{0} & \mathbf{0} \\
+-\Delta \tilde{\mathbf{R}}_{i,j-1}(\tilde{\mathbf{a}}_{j-1} - \mathbf{b}_{a,i})^\wedge \Delta t & \mathbf{I} & \mathbf{0} \\
+-\frac{1}{2}\Delta \tilde{\mathbf{R}}_{i,j-1}(\tilde{\mathbf{a}}_{j-1} - \mathbf{b}_{a,i})^\wedge \Delta t^2 & \Delta t \mathbf{I} & \mathbf{I}
+\end{bmatrix}, \quad
+\mathbf{B}_{j-1} = \begin{bmatrix}
+\mathbf{J}_{r,j-1}\Delta t & \mathbf{0} \\
+\mathbf{0} & \Delta \tilde{\mathbf{R}}_{i,j-1}\Delta t \\
+\mathbf{0} & \frac{1}{2}\Delta \tilde{\mathbf{R}}_{i,j-1}\Delta t^2
+\end{bmatrix}.
+++++
+
+행렬 형태로 표현하면 잡음 항 사이의 누적 재귀 관계가 훨씬 명확하게 드러납니다. 잡음을 공분산 형태로 기록하면, 새로운 IMU 관측값이 추가될 때마다 공분산은 점차 커지는 관계를 보입니다.
+
+[[eq-preinteg-motion-noise,사전 적분 잡음 공분산 갱신식]]
+[stem]
+++++
+\boldsymbol{\Sigma}_{i,k+1} = \mathbf{A}_k \boldsymbol{\Sigma}_{i,k} \mathbf{A}_k^\top + \mathbf{B}_k \mathrm{Cov}(\boldsymbol{\eta}_{d,k}) \mathbf{B}_k^\top.
+++++
+
+여기서 latexmath:[\mathbf{A}_k] 행렬은 단위 행렬 latexmath:[\mathbf{I}]에 가까우므로 잡음을 점차 누적하는 역할을 한다고 볼 수 있습니다. 자이로스코프 잡음은 latexmath:[\mathbf{B}] 행렬을 통해 회전 측정값으로 들어가고, 가속도계 잡음은 주로 속도와 위치 추정값에 영향을 미칩니다. 이 누적 관계는 프로그램으로 구현하기 매우 쉽습니다. 이후 실습 절에서 실제 코드 구현을 확인해 보겠습니다. 다만 사전 적분 정의에서 잔차 항의 순서를 바꾸면, 일관성을 유지하기 위해 여기의 시스템 행렬 행과 열 순서도 함께 조정해야 한다는 점에 유의하시기 바랍니다.
+
+==== 바이어스 갱신
+
+앞선 논의에서는 계산의 편의를 위해 시점 latexmath:[i]의 IMU 바이어스가 일정하다고 가정했습니다. 하지만 실제 그래프 최적화에서는 상태 변수(최적화 변수)를 수시로 갱신합니다. 이론적으로 IMU 바이어스가 바뀌면 매 단계가 시점 latexmath:[i]의 바이어스에 의존하므로 사전 적분을 다시 계산해야 합니다. 그러나 **사전 적분 측정값이 바이어스에 대해 선형적으로 변한다고 가정하고**footnote:[엄밀히 선형은 아니지만, 복잡한 함수라도 1차 항만 남기는 방식으로 언제나 선형화할 수 있습니다.] 기존 측정값을 보정하는 근사 방식을 사용할 수 있습니다. 구체적으로 사전 적분 측정값을 latexmath:[\mathbf{b}_{g,i}, \mathbf{b}_{a,i}]의 함수로 보고, 바이어스가 latexmath:[\delta \mathbf{b}_{g,i}, \delta \mathbf{b}_{a,i}]만큼 갱신될 때 측정값을 다음과 같이 보정합니다.
+
+[[eq-update-bias,바이어스 보정식]]
+[stem]
+++++
+\begin{aligned}
+\Delta \tilde{\mathbf{R}}_{ij}(\mathbf{b}_{g,i} + \delta \mathbf{b}_{g,i}) &= \Delta \tilde{\mathbf{R}}_{ij}(\mathbf{b}_{g,i}) \mathrm{Exp}\left(\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}}\delta \mathbf{b}_{g,i}\right), \\
+\Delta \tilde{\mathbf{v}}_{ij}(\mathbf{b}_{g,i} + \delta \mathbf{b}_{g,i}, \mathbf{b}_{a,i} + \delta \mathbf{b}_{a,i}) &= \Delta \tilde{\mathbf{v}}_{ij}(\mathbf{b}_{g,i}, \mathbf{b}_{a,i}) + \frac{\partial \Delta \tilde{\mathbf{v}}_{ij}}{\partial \mathbf{b}_{g,i}}\delta \mathbf{b}_{g,i} + \frac{\partial \Delta \tilde{\mathbf{v}}_{ij}}{\partial \mathbf{b}_{a,i}}\delta \mathbf{b}_{a,i}, \\
+\Delta \tilde{\mathbf{p}}_{ij}(\mathbf{b}_{g,i} + \delta \mathbf{b}_{g,i}, \mathbf{b}_{a,i} + \delta \mathbf{b}_{a,i}) &= \Delta \tilde{\mathbf{p}}_{ij}(\mathbf{b}_{g,i}, \mathbf{b}_{a,i}) + \frac{\partial \Delta \tilde{\mathbf{p}}_{ij}}{\partial \mathbf{b}_{g,i}}\delta \mathbf{b}_{g,i} + \frac{\partial \Delta \tilde{\mathbf{p}}_{ij}}{\partial \mathbf{b}_{a,i}}\delta \mathbf{b}_{a,i}.
+\end{aligned}
+++++
+
+이제 문제는 이러한 편미분(야코비안)들을 계산하는 것으로 귀결됩니다. 이 과정은 앞서 수행한 잡음 변수 선형화와 매우 유사합니다.
+
+회전에 대해서는 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\Delta \tilde{\mathbf{R}}_{ij}(\mathbf{b}_{g,i} + \delta \mathbf{b}_{g,i}) &= \prod_{k=i}^{j-1} \mathrm{Exp}\left((\tilde{\boldsymbol{\omega}}_k - (\mathbf{b}_{g,i} + \delta \mathbf{b}_{g,i}))\Delta t\right) \\
+&\approx \Delta \tilde{\mathbf{R}}_{ij} \mathrm{Exp}\left(-\sum_{k=i}^{j-1} \Delta \tilde{\mathbf{R}}_{k+1,j}^\top \mathbf{J}_{r,k}\Delta t \delta \mathbf{b}_{g,i}\right).
+\end{aligned}
+++++
+
+따라서 야코비안은 다음과 같습니다.
+
+[stem]
+++++
+\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}} = -\sum_{k=i}^{j-1} \Delta \tilde{\mathbf{R}}_{k+1,j}^\top \mathbf{J}_{r,k}\Delta t.
+++++
+
+재귀 형태로는 다음과 같이 쓸 수 있습니다.
+
+[stem]
+++++
+\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}} = \Delta \tilde{\mathbf{R}}_{j-1,j}^\top \frac{\partial \Delta \tilde{\mathbf{R}}_{i,j-1}}{\partial \mathbf{b}_{g,i}} - \mathbf{J}_{r,j-1}\Delta t.
+++++
+
+속도에 대해서는 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\Delta \tilde{\mathbf{v}}_{ij}(\mathbf{b}_i + \delta \mathbf{b}_i) &\approx \Delta \tilde{\mathbf{v}}_{ij} - \sum_{k=i}^{j-1} \Delta \tilde{\mathbf{R}}_{ik}\Delta t \delta \mathbf{b}_{a,i} \\
+&\quad - \sum_{k=i}^{j-1} \Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \frac{\partial \Delta \tilde{\mathbf{R}}_{ik}}{\partial \mathbf{b}_{g,i}}\Delta t \delta \mathbf{b}_{g,i}.
+\end{aligned}
+++++
+
+위치에 대해서는 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\Delta \tilde{\mathbf{p}}_{ij}(\mathbf{b}_i + \delta \mathbf{b}_i) &\approx \Delta \tilde{\mathbf{p}}_{ij} + \sum_{k=i}^{j-1}\left[\frac{\partial \Delta \tilde{\mathbf{v}}_{ik}}{\partial \mathbf{b}_{a,i}}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}\Delta t^2\right]\delta \mathbf{b}_{a,i} \\
+&\quad + \sum_{k=i}^{j-1}\left[\frac{\partial \Delta \tilde{\mathbf{v}}_{ik}}{\partial \mathbf{b}_{g,i}}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \frac{\partial \Delta \tilde{\mathbf{R}}_{ik}}{\partial \mathbf{b}_{g,i}}\Delta t^2\right]\delta \mathbf{b}_{g,i}.
+\end{aligned}
+++++
+
+전체 야코비안을 모아서 정리하면 다음과 같습니다.
+
+[[eq-preinteg-jacob-bias,바이어스에 대한 사전 적분 야코비안]]
+[stem]
+++++
+\begin{aligned}
+\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}} &= -\sum_{k=i}^{j-1} \left[\Delta \tilde{\mathbf{R}}_{k+1,j}^\top \mathbf{J}_{r,k}\Delta t\right], \\
+\frac{\partial \Delta \tilde{\mathbf{v}}_{ij}}{\partial \mathbf{b}_{a,i}} &= -\sum_{k=i}^{j-1} \Delta \tilde{\mathbf{R}}_{ik}\Delta t, \\
+\frac{\partial \Delta \tilde{\mathbf{v}}_{ij}}{\partial \mathbf{b}_{g,i}} &= -\sum_{k=i}^{j-1} \Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \frac{\partial \Delta \tilde{\mathbf{R}}_{ik}}{\partial \mathbf{b}_{g,i}}\Delta t, \\
+\frac{\partial \Delta \tilde{\mathbf{p}}_{ij}}{\partial \mathbf{b}_{a,i}} &= \sum_{k=i}^{j-1}\left[\frac{\partial \Delta \tilde{\mathbf{v}}_{ik}}{\partial \mathbf{b}_{a,i}}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}\Delta t^2\right], \\
+\frac{\partial \Delta \tilde{\mathbf{p}}_{ij}}{\partial \mathbf{b}_{g,i}} &= \sum_{k=i}^{j-1}\left[\frac{\partial \Delta \tilde{\mathbf{v}}_{ik}}{\partial \mathbf{b}_{g,i}}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{ik}(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,i})^\wedge \frac{\partial \Delta \tilde{\mathbf{R}}_{ik}}{\partial \mathbf{b}_{g,i}}\Delta t^2\right].
+\end{aligned}
+++++
+
+재귀 형태는 다음과 같습니다.
+
+[[eq-preinteg-jacob-bias-inc,바이어스 야코비안의 재귀식]]
+[stem]
+++++
+\begin{aligned}
+\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}} &= \Delta \tilde{\mathbf{R}}_{j-1,j}^\top \frac{\partial \Delta \tilde{\mathbf{R}}_{i,j-1}}{\partial \mathbf{b}_{g,i}} - \mathbf{J}_{r,j-1}\Delta t, \\
+\frac{\partial \Delta \tilde{\mathbf{v}}_{ij}}{\partial \mathbf{b}_{a,i}} &= \frac{\partial \Delta \tilde{\mathbf{v}}_{i,j-1}}{\partial \mathbf{b}_{a,i}} - \Delta \tilde{\mathbf{R}}_{i,j-1}\Delta t, \\
+\frac{\partial \Delta \tilde{\mathbf{v}}_{ij}}{\partial \mathbf{b}_{g,i}} &= \frac{\partial \Delta \tilde{\mathbf{v}}_{i,j-1}}{\partial \mathbf{b}_{g,i}} - \Delta \tilde{\mathbf{R}}_{i,j-1}(\tilde{\mathbf{a}}_{j-1} - \mathbf{b}_{a,i})^\wedge \frac{\partial \Delta \tilde{\mathbf{R}}_{i,j-1}}{\partial \mathbf{b}_{g,i}}\Delta t, \\
+\frac{\partial \Delta \tilde{\mathbf{p}}_{ij}}{\partial \mathbf{b}_{a,i}} &= \frac{\partial \Delta \tilde{\mathbf{p}}_{i,j-1}}{\partial \mathbf{b}_{a,i}} + \frac{\partial \Delta \tilde{\mathbf{v}}_{i,j-1}}{\partial \mathbf{b}_{a,i}}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{i,j-1}\Delta t^2, \\
+\frac{\partial \Delta \tilde{\mathbf{p}}_{ij}}{\partial \mathbf{b}_{g,i}} &= \frac{\partial \Delta \tilde{\mathbf{p}}_{i,j-1}}{\partial \mathbf{b}_{g,i}} + \frac{\partial \Delta \tilde{\mathbf{v}}_{i,j-1}}{\partial \mathbf{b}_{g,i}}\Delta t - \frac{1}{2}\Delta \tilde{\mathbf{R}}_{i,j-1}(\tilde{\mathbf{a}}_{j-1} - \mathbf{b}_{a,i})^\wedge \frac{\partial \Delta \tilde{\mathbf{R}}_{i,j-1}}{\partial \mathbf{b}_{g,i}}\Delta t^2.
+\end{aligned}
+++++
+
+[[sec-preinteg-graph]]
+==== 그래프 최적화로 귀결되는 사전 적분 모델
+
+지금까지 사전 적분의 측정 모델을 정의하고, 잡음 모델과 공분산 행렬을 유도했으며, 바이어스 갱신에 따라 사전 적분을 보정하는 방법까지 살펴보았습니다. 사실 이제 사전 적분 관측값을 그래프 최적화의 **팩터(factor)** 또는 **간선(edge)**으로 바로 사용할 수 있습니다. 아래에서는 이러한 간선을 어떻게 구성하고 상태 변수에 대한 야코비안 행렬을 어떻게 유도하는지 설명하겠습니다.
+
+IMU 관련 응용에서는 일반적으로 각 시점의 상태를 회전, 병진, 선속도, 그리고 IMU 바이어스를 포함하는 변수로 모델링해 상태 변수 집합 latexmath:[\mathcal{X}]를 구성합니다.
+
+[stem]
+++++
+\mathbf{x}_k = \left[\mathbf{R}, \mathbf{p}, \mathbf{v}, \mathbf{b}_a, \mathbf{b}_g\right]_k \in \mathcal{X}.
+++++
+
+사전 적분 모델은 키프레임 latexmath:[i]와 키프레임 latexmath:[j] 사이에 제약 조건을 형성합니다. 사전 적분 관측 모델 자체는 <<eq-def-preintegration>>에서 이미 소개했습니다. 시점 latexmath:[i]와 latexmath:[j]의 상태 변수 및 사전 적분 측정값의 차이를 계산하면 잔차 정의식을 얻을 수 있습니다. 참고로 문헌마다 잔차의 구체적인 계산 방식이 조금씩 다르며, 일부 논문과 구현체 사이에서도 일치하지 않는 경우가 있습니다. 실제 잔차 정의는 상당히 유연하고 그에 따른 야코비안 행렬도 달라지며, 어떤 형태는 상대적으로 더 간단합니다. 흔히 쓰는 또 다른 방식은 시점 latexmath:[i]의 상태와 사전 적분으로 시점 latexmath:[j]의 상태를 예측한 뒤, 시점 latexmath:[j]의 추정 상태와 차이를 구해 잔차로 삼는 것입니다(연습문제로 남겨 두겠습니다. 잔차 정의를 바꾸면 대응하는 잡음 공분산도 달라질 수 있다는 점에 유의하십시오). 이 책에서는 <<Forster2015>>의 방식을 따라 잔차를 다음과 같이 정의합니다.
+
+[[eq-def-of-preintegration-residuals,사전 적분 잔차 정의식]]
+[stem]
+++++
+\begin{aligned}
+\mathbf{r}_{\Delta \mathbf{R}_{ij}} &= \mathrm{Log}\left(\Delta \tilde{\mathbf{R}}_{ij}^\top \left(\mathbf{R}_i^\top \mathbf{R}_j\right)\right), \\
+\mathbf{r}_{\Delta \mathbf{v}_{ij}} &= \mathbf{R}_i^\top \left(\mathbf{v}_j - \mathbf{v}_i - \mathbf{g}\Delta t_{ij}\right) - \Delta \tilde{\mathbf{v}}_{ij}, \\
+\mathbf{r}_{\Delta \mathbf{p}_{ij}} &= \mathbf{R}_i^\top \left(\mathbf{p}_j - \mathbf{p}_i - \mathbf{v}_i \Delta t_{ij} - \frac{1}{2}\mathbf{g}\Delta t_{ij}^2\right) - \Delta \tilde{\mathbf{p}}_{ij}.
+\end{aligned}
+++++
+
+보통 latexmath:[\mathbf{r}]을 하나의 통합된 9차원 잔차 변수로 작성합니다. 겉보기에는 두 시점의 회전, 병진, 선속도만 연결하는 것처럼 보이지만, 사전 적분 관측값 내부에 IMU 바이어스가 포함되어 있으므로 시점 latexmath:[i]의 두 바이어스와도 관련이 있습니다. 최적화 도중 시점 latexmath:[i]의 바이어스가 갱신되면 사전 적분 측정값도 선형적으로 변하며 잔차 값에 영향을 줍니다. 따라서 잔차 식에 latexmath:[\mathbf{b}_{a,i}, \mathbf{b}_{g,i}]가 명시적으로 드러나지 않더라도 분명히 잔차와 연관되어 있습니다. 그러므로 사전 적분 잔차를 하나의 단위로 취급할 때 상태 정점들과의 연결 관계는 <<fig-preintegration-residual-graph>>과 같습니다. 또한 사전 적분 팩터 외에도 IMU 바이어스의 랜덤 워크를 제약해야 하므로 서로 다른 시점의 바이어스 사이에 제약 팩터가 추가됩니다.
+
+참고로 앞서 바이어스에 대한 사전 적분 측정값의 선형 형태를 다루었으므로, 잔차 정의식에 앞선 선형 근사를 직접 대입해 바이어스에 대한 야코비안을 구할 수도 있습니다. 다만 수식이 너무 복잡해지므로 여기서는 명시적으로 전개하지 않겠습니다.
+
+[[fig-preintegration-residual-graph]]
+.사전 적분 팩터의 그래프 최적화 형태
+image::preintegration-preintegration-residual-graph.png[사전 적분 팩터의 그래프 최적화 형태]
+
+모든 상태 변수를 하나의 정점(vertex)에 묶어 두는 대신, 회전, 병진, 선속도, 두 바이어스를 각각 별도의 정점으로 구성하고 정점들 사이의 야코비안을 계산하는 "분해 형태(disassembled form)"를 선택할 수도 있습니다. 이 방식을 취하면 야코비안 행렬의 개수는 늘어나지만 개별 야코비안의 차원을 줄일 수 있습니다(개별 야코비안은 보통 latexmath:[3 \times 3]인 반면, 전체 상태 변수에 대한 사전 적분 야코비안은 latexmath:[9 \times 15]가 되며 0 블록이 많습니다). 게다가 강결합 시각 또는 라이다 시스템을 구현할 때, 시각 및 라이다 관측 제약은 보통 latexmath:[\mathbf{R}, \mathbf{t}]에만 관련되므로 야코비안 행렬에서 불필요한 0 블록을 피할 수 있습니다. 요약하자면 두 접근법 모두 장단점이 있습니다. 이 책의 코드 구현은 각 상태 변수를 별도의 정점으로 작성해 개별적으로 제약하는 분해 방식을 채택합니다.
+
+[[sec-preinteg-jacobians]]
+==== 사전 적분의 야코비안
+
+마지막으로 상태 변수에 대한 사전 적분 잔차의 야코비안 행렬을 살펴보겠습니다. 사전 적분 측정값이 짧은 구간의 IMU 측정값들을 이미 요약하고 있으므로, 상태 변수에 대한 잔차의 야코비안을 유도하는 일은 비교적 간단합니다. 차례대로 유도해 보겠습니다.
+
+먼저 회전을 보겠습니다. 회전 잔차는 latexmath:[\mathbf{R}_i, \mathbf{R}_j, \mathbf{b}_{g,i}]에 의존합니다. latexmath:[\mathrm{SO}(3)]의 우측 섭동(right perturbation)을 사용해 미분을 유도합니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{r}_{\Delta \mathbf{R}_{ij}}\left(\mathbf{R}_i \mathrm{Exp}(\boldsymbol{\phi}_i)\right) &= \mathrm{Log}\left(\Delta \tilde{\mathbf{R}}_{ij}^\top (\mathbf{R}_i \mathrm{Exp}(\boldsymbol{\phi}_i))^\top \mathbf{R}_j\right), \\
+&= \mathrm{Log}\left(\Delta \tilde{\mathbf{R}}_{ij}^\top \mathrm{Exp}(-\boldsymbol{\phi}_i) \mathbf{R}_i^\top \mathbf{R}_j\right), \\
+&= \mathrm{Log}\left(\Delta \tilde{\mathbf{R}}_{ij}^\top \mathbf{R}_i^\top \mathbf{R}_j \mathrm{Exp}(-\mathbf{R}_j^\top \mathbf{R}_i \boldsymbol{\phi}_i)\right), \\
+&= \mathbf{r}_{\Delta \mathbf{R}_{ij}} - \mathbf{J}_r^{-1}(\mathbf{r}_{\Delta \mathbf{R}_{ij}})\mathbf{R}_j^\top \mathbf{R}_i \boldsymbol{\phi}_i.
+\end{aligned}
+++++
+
+latexmath:[\boldsymbol{\phi}_j]에 대한 미분은 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{r}_{\Delta \mathbf{R}_{ij}}(\mathbf{R}_j \mathrm{Exp}(\boldsymbol{\phi}_j)) &= \mathrm{Log}\left(\Delta \tilde{\mathbf{R}}_{ij}^\top \mathbf{R}_i^\top \mathbf{R}_j \mathrm{Exp}(\boldsymbol{\phi}_j)\right), \\
+&= \mathbf{r}_{\Delta \mathbf{R}_{ij}} + \mathbf{J}_r^{-1}(\mathbf{r}_{\Delta \mathbf{R}_{ij}})\boldsymbol{\phi}_j.
+\end{aligned}
+++++
+
+이 유도 과정은 포즈 그래프에서의 유도와 매우 비슷합니다. 다만 바이어스 항을 다루는 부분은 조금 더 까다롭습니다. 최적화 도중 바이어스 항은 계속 갱신되며, 매 갱신마다 <<eq-update-bias>>을 사용해 사전 적분 측정값을 보정합니다. 이 과정이 반복적이므로 항상 초기 측정값과 보정된 측정값이 존재하며, 유도 시 이를 고려해야 합니다.
+
+최적화의 초기 바이어스를 latexmath:[\mathbf{b}_{g,i}]라 합시다. 어떤 반복 단계에서 현재 추정된 바이어스 보정량을 latexmath:[\delta \mathbf{b}_{g,i}], 보정된 사전 적분 회전 측정값을 latexmath:[\Delta \tilde{\mathbf{R}}_{ij}' = \Delta \tilde{\mathbf{R}}_{ij}(\mathbf{b}_{g,i} + \delta \mathbf{b}_{g,i})], 그때의 잔차를 latexmath:[\mathbf{r}_{\Delta \mathbf{R}_{ij}}']이라 합니다. 미분을 계산하기 위해 여기에 미소량 latexmath:[\tilde{\delta}\mathbf{b}_{g,i}]를 추가로 더하면 다음을 얻습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{r}_{\Delta \mathbf{R}_{ij}}(\mathbf{b}_{g,i} + \delta \mathbf{b}_{g,i} + \tilde{\delta}\mathbf{b}_{g,i}) &= \mathrm{Log}\left(\left(\Delta \tilde{\mathbf{R}}_{ij} \mathrm{Exp}\left(\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}}(\delta \mathbf{b}_{g,i} + \tilde{\delta}\mathbf{b}_{g,i})\right)\right)^\top \mathbf{R}_i^\top \mathbf{R}_j\right), \\
+&\overset{\text{BCH}}{\approx} \mathrm{Log}\left(\left(\underbrace{\Delta \tilde{\mathbf{R}}_{ij} \mathrm{Exp}\left(\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}}\delta \mathbf{b}_{g,i}\right)}_{\Delta \tilde{\mathbf{R}}_{ij}'} \mathrm{Exp}\left(\mathbf{J}_{r,b}\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}}\tilde{\delta}\mathbf{b}_{g,i}\right)\right)^\top \mathbf{R}_i^\top \mathbf{R}_j\right), \\
+&= \mathrm{Log}\left(\mathrm{Exp}\left(-\mathbf{J}_{r,b}\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}}\tilde{\delta}\mathbf{b}_{g,i}\right) \underbrace{(\Delta \tilde{\mathbf{R}}_{ij}')^\top \mathbf{R}_i^\top \mathbf{R}_j}_{\mathrm{Exp}(\mathbf{r}_{\Delta \mathbf{R}_{ij}}')}\right), \\
+&= \mathrm{Log}\left(\mathrm{Exp}(\mathbf{r}_{\Delta \mathbf{R}_{ij}}') \mathrm{Exp}\left(-\mathrm{Exp}(\mathbf{r}_{\Delta \mathbf{R}_{ij}}')^\top \mathbf{J}_{r,b}\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}}\tilde{\delta}\mathbf{b}_{g,i}\right)\right), \\
+&\approx \mathbf{r}_{\Delta \mathbf{R}_{ij}}' - \mathbf{J}_r^{-1}(\mathbf{r}_{\Delta \mathbf{R}_{ij}}') \mathrm{Exp}(\mathbf{r}_{\Delta \mathbf{R}_{ij}}')^\top \mathbf{J}_{r,b}\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}}\tilde{\delta}\mathbf{b}_{g,i}.
+\end{aligned}
+++++
+
+따라서 최종적으로 다음을 얻습니다.
+
+[stem]
+++++
+\frac{\partial \mathbf{r}_{\Delta \mathbf{R}_{ij}}}{\partial \mathbf{b}_{g,i}} = -\mathbf{J}_r^{-1}(\mathbf{r}_{\Delta \mathbf{R}_{ij}}') \mathrm{Exp}(\mathbf{r}_{\Delta \mathbf{R}_{ij}}')^\top \mathbf{J}_{r,b}\frac{\partial \Delta \tilde{\mathbf{R}}_{ij}}{\partial \mathbf{b}_{g,i}}.
+++++
+
+다음으로 속도 항의 야코비안을 구하겠습니다. 속도 항은 latexmath:[\mathbf{v}_i]와 latexmath:[\mathbf{v}_j]에 대해 선형 관계를 가지므로 더욱 간단합니다.
+
+[stem]
+++++
+\begin{aligned}
+\frac{\partial \mathbf{r}_{\Delta \mathbf{v}_{ij}}}{\partial \mathbf{v}_i} &= -\mathbf{R}_i^\top, \\
+\frac{\partial \mathbf{r}_{\Delta \mathbf{v}_{ij}}}{\partial \mathbf{v}_j} &= \mathbf{R}_i^\top.
+\end{aligned}
+++++
+
+회전 부분에 대해서는 1차 테일러 전개면 충분합니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{r}_{\Delta \mathbf{v}_{ij}}\left(\mathbf{R}_i \mathrm{Exp}(\delta \boldsymbol{\phi}_i)\right) &= (\mathbf{R}_i \mathrm{Exp}(\delta \boldsymbol{\phi}_i))^\top (\mathbf{v}_j - \mathbf{v}_i - \mathbf{g}\Delta t_{ij}) - \Delta \tilde{\mathbf{v}}_{ij}, \\
+&= (\mathbf{I} - \delta \boldsymbol{\phi}_i^\wedge)\mathbf{R}_i^\top (\mathbf{v}_j - \mathbf{v}_i - \mathbf{g}\Delta t_{ij}) - \Delta \tilde{\mathbf{v}}_{ij}, \\
+&= \mathbf{r}_{\Delta \mathbf{v}_{ij}}(\mathbf{R}_i) + \left(\mathbf{R}_i^\top (\mathbf{v}_j - \mathbf{v}_i - \mathbf{g}\Delta t_{ij})\right)^\wedge \delta \boldsymbol{\phi}_i.
+\end{aligned}
+++++
+
+latexmath:[\mathbf{b}_{g,i}]와 latexmath:[\mathbf{b}_{a,i}]에 대한 속도 잔차의 야코비안은 오직 latexmath:[\Delta \tilde{\mathbf{v}}_{ij}]에만 의존하며 부호만 반대이므로, <<eq-preinteg-jacob-bias>>에 음수 부호만 붙이면 됩니다.
+
+마지막으로 병진(위치) 부분을 보겠습니다. 위치 항은 latexmath:[\mathbf{p}_i, \mathbf{p}_j, \mathbf{v}_i, \mathbf{R}_i] 및 두 바이어스에 대해 단순하게 의존하므로 야코비안을 쉽게 유도할 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\frac{\partial \mathbf{r}_{\Delta \mathbf{p}_{ij}}}{\partial \mathbf{p}_i} &= -\mathbf{R}_i^\top, \\
+\frac{\partial \mathbf{r}_{\Delta \mathbf{p}_{ij}}}{\partial \mathbf{p}_j} &= \mathbf{R}_i^\top, \\
+\frac{\partial \mathbf{r}_{\Delta \mathbf{p}_{ij}}}{\partial \mathbf{v}_i} &= -\mathbf{R}_i^\top \Delta t_{ij}, \\
+\frac{\partial \mathbf{r}_{\Delta \mathbf{p}_{ij}}}{\partial \boldsymbol{\phi}_i} &= \left(\mathbf{R}_i^\top \left(\mathbf{p}_j - \mathbf{p}_i - \mathbf{v}_i \Delta t_{ij} - \frac{1}{2}\mathbf{g}\Delta t_{ij}^2\right)\right)^\wedge.
+\end{aligned}
+++++
+
+바이어스에 대한 위치 잔차의 야코비안 역시 <<eq-preinteg-jacob-bias>>에 음수 부호만 붙이면 됩니다.
+
+지금까지 모든 상태 변수에 대한 사전 적분 잔차의 미분 형태를 유도했습니다. 원한다면 사전 적분 관측값을 하나의 열벡터로, 상태 변수들을 또 다른 열벡터로 쌓아 이 야코비안 행렬들을 하나의 큰 행렬로 합칠 수도 있습니다. 지면을 아끼기 위해 이 책에서는 사전 적분 행렬을 분해된 형태로 제시했습니다.
+
+==== 정리
+
+마지막으로 실제 응용에서 앞서 다룬 사전 적분이 수행되는 과정을 정리하겠습니다.
+
+키프레임으로 구성된 시스템에서는 언제든 임의의 키프레임에서 사전 적분을 시작해 원하는 시점에 종료할 수 있습니다. 그런 다음 누적된 사전 적분 측정값, 잡음 항, 각종 야코비안을 꺼내어 두 키프레임 사이의 상태를 제약할 수 있습니다. 지금까지의 논의에 따르면, 사전 적분이 시작된 뒤 새로운 IMU 측정값이 들어올 때마다 프로그램은 다음 작업을 수행해야 합니다.
+
+. 이전 데이터와 <<eq-def-preintegration>>을 이용해 세 가지 **사전 적분 측정값** latexmath:[\Delta \tilde{\mathbf{R}}_{ij}, \Delta \tilde{\mathbf{v}}_{ij}, \Delta \tilde{\mathbf{p}}_{ij}]을 계산합니다.
+. 세 잡음 항의 **공분산 행렬**을 갱신합니다. 이 행렬은 이후 그래프 최적화에서 정보 행렬로 쓰입니다.
+. 바이어스에 대한 사전 적분 측정값의 **야코비안 행렬** 총 다섯 개를 계산합니다.
+
+사전 적분 계산이 완료되면 이 결과들을 추출해 최적화 과정에 적용할 수 있습니다.
+
+=== 실습: 사전 적분 구현
+
+==== 사전 적분 클래스 구현
+
+앞 절의 유도에 따라 이제 사전 적분 프로그램을 직접 구현해 보겠습니다. 구현은 크게 두 부분으로 나뉩니다. 하나는 사전 적분 자체의 계산이고, 다른 하나는 이를 그래프 최적화에 통합하는 부분입니다. 전자는 IMU 측정값만 다루므로 비교적 단순한 반면, 후자는 사용하는 그래프 최적화 프레임워크에 따라 달라집니다. 이 책에서는 g2o 프레임워크를 사용하여 구현합니다.
+
+먼저 사전 적분 구조 자체를 구현하겠습니다. 사전 적분 클래스는 다음 데이터를 저장해야 합니다.
+
+* 사전 적분 측정값 latexmath:[\Delta \tilde{\mathbf{R}}_{ij}, \Delta \tilde{\mathbf{p}}_{ij}, \Delta \tilde{\mathbf{v}}_{ij}]
+* 사전 적분 시작 시점의 IMU 바이어스 latexmath:[\mathbf{b}_g, \mathbf{b}_a]
+* 적분 과정 중 누적되는 측정 잡음 공분산 latexmath:[\boldsymbol{\Sigma}_{i,k+1}] (<<eq-preinteg-motion-noise>> 참조)
+* IMU 바이어스에 대한 적분량의 야코비안 행렬 (<<eq-preinteg-jacob-bias-inc>> 참조)
+* 전체 적분 시간 latexmath:[\Delta t_{ij}]
+
+이상이 모두 필수 정보입니다. 이 밖에 선택적으로 사전 적분 클래스 안에 IMU 측정값을 저장할 수도 있습니다(이미 적분되었으므로 필수는 아닙니다). 또한 IMU 측정 잡음과 바이어스 랜덤 워크 잡음을 설정 매개변수로 포함할 수 있습니다. 다음은 이러한 사전 적분 클래스의 기본 구현입니다.
+
+.`src/ch4/imu_preintegration.h`
+[source,cpp]
+----
+class IMUPreintegration {
+public:
+    /// 기타 함수 생략
+    struct Options {
+        Options() {}
+        Vec3d init_bg_ = Vec3d::Zero();  // 초기 바이어스
+        Vec3d init_ba_ = Vec3d::Zero();  // 초기 바이어스
+        double noise_gyro_ = 1e-2;       // 자이로 잡음(표준편차)
+        double noise_acce_ = 1e-1;       // 가속도계 잡음(표준편차)
+    };
+
+public:
+    double dt_ = 0;                          // 전체 사전 적분 시간
+    Mat9d cov_ = Mat9d::Zero();              // 누적 잡음 행렬
+    Mat6d noise_gyro_acce_ = Mat6d::Zero();  // 측정 잡음 행렬
+
+    // 바이어스
+    Vec3d bg_ = Vec3d::Zero();
+    Vec3d ba_ = Vec3d::Zero();
+
+    // 사전 적분 측정값
+    SO3 dR_;
+    Vec3d dv_ = Vec3d::Zero();
+    Vec3d dp_ = Vec3d::Zero();
+
+    // 야코비안 행렬
+    Mat3d dR_dbg_ = Mat3d::Zero();
+    Mat3d dV_dbg_ = Mat3d::Zero();
+    Mat3d dV_dba_ = Mat3d::Zero();
+    Mat3d dP_dbg_ = Mat3d::Zero();
+    Mat3d dP_dba_ = Mat3d::Zero();
+};
+----
+
+이 클래스가 관리하는 변수들은 앞서 소개한 변수들과 일대일로 대응합니다. 참고로 IMU 바이어스 랜덤 워크 관련 잡음 항은 사전 적분 클래스에 직접 넣지 않고 최적화 클래스 쪽으로 옮겨 두었습니다. 이 클래스는 주로 IMU 데이터의 사전 적분과 적분 측정값 및 잡음 값 제공을 담당합니다.
+
+==== 단일 IMU 적분 구현
+
+단일 IMU 적분 함수의 구현은 다음과 같습니다.
+
+.`src/ch4/imu_preintegration.cc`
+[source,cpp]
+----
+void IMUPreintegration::Integrate(const IMU &imu, double dt) {
+    // 측정값에서 바이어스 제거
+    Vec3d gyr = imu.gyro_ - bg_;  // 자이로스코프
+    Vec3d acc = imu.acce_ - ba_;  // 가속도계
+
+    // dv, dp 갱신, (4.7) 참조
+    dp_ = dp_ + dv_ * dt + 0.5f * dR_.matrix() * acc * dt * dt;
+    dv_ = dv_ + dR_ * acc * dt;
+
+    // A, B 행렬 계산에 현재 dR이 필요하므로 dR 갱신은 잠시 보류
+
+    // 운동 방정식의 야코비안 계수 행렬 A, B, (4.29) 참조
+    // 나머지 항은 아래에서 처리
+    Eigen::Matrix<double, 9, 9> A;
+    A.setIdentity();
+    Eigen::Matrix<double, 9, 6> B;
+    B.setZero();
+
+    Mat3d acc_hat = SO3::hat(acc);
+    double dt2 = dt * dt;
+
+    // 참고: A, B의 좌상단 블록은 수식과 약간 다름
+    A.block<3, 3>(3, 0) = -dR_.matrix() * dt * acc_hat;
+    A.block<3, 3>(6, 0) = -0.5f * dR_.matrix() * acc_hat * dt2;
+    A.block<3, 3>(6, 3) = dt * Mat3d::Identity();
+
+    B.block<3, 3>(3, 3) = dR_.matrix() * dt;
+    B.block<3, 3>(6, 3) = 0.5f * dR_.matrix() * dt2;
+
+    // 야코비안 갱신, (4.39) 참조
+    dP_dba_ = dP_dba_ + dV_dba_ * dt - 0.5f * dR_.matrix() * dt2;                      // (4.39d)
+    dP_dbg_ = dP_dbg_ + dV_dbg_ * dt - 0.5f * dR_.matrix() * dt2 * acc_hat * dR_dbg_;  // (4.39e)
+    dV_dba_ = dV_dba_ - dR_.matrix() * dt;                                             // (4.39b)
+    dV_dbg_ = dV_dbg_ - dR_.matrix() * dt * acc_hat * dR_dbg_;                         // (4.39c)
+
+    // 회전 부분
+    Vec3d omega = gyr * dt;         // 회전량
+    Mat3d rightJ = SO3::jr(omega);  // 우측 야코비안
+    SO3 deltaR = SO3::exp(omega);   // 지수 사상 후 회전
+    dR_ = dR_ * deltaR;             // (4.7a)
+
+    A.block<3, 3>(0, 0) = deltaR.matrix().transpose();
+    B.block<3, 3>(0, 0) = rightJ * dt;
+
+    // 잡음 공분산 갱신
+    cov_ = A * cov_ * A.transpose() + B * noise_gyro_acce_ * B.transpose();
+
+    // dR_dbg 갱신
+    dR_dbg_ = deltaR.matrix().transpose() * dR_dbg_ - rightJ * dt;  // (4.39a)
+
+    // 적분 시간 누적
+    dt_ += dt;
+}
+----
+
+독자가 해당하는 수식을 쉽게 찾을 수 있도록 코드 주석에 수식 번호를 함께 적었습니다. 전체적으로 내부 멤버 변수를 다음 순서로 갱신합니다.
+
+. 위치 및 속도 측정값 갱신
+. 운동 모델의 잡음 행렬 갱신
+. 바이어스에 대한 측정값 야코비안 갱신
+. 회전 측정값 갱신
+. 적분 시간 갱신
+
+이로써 IMU 데이터 한 건에 대한 처리가 끝납니다. 최적화를 수행하지 않으면 사전 적분과 직접 적분은 둘 다 IMU 데이터를 적분하는 것이므로 완전히 동일한 결과를 냅니다. 사전 적분이 끝나면 ESKF와 마찬가지로 초기 상태에서 최종 상태를 예측할 수 있습니다. 예측 함수는 매우 단순합니다.
+
+.`src/ch4/imu_preintegration.cc`
+[source,cpp]
+----
+NavStated IMUPreintegration::Predict(const sad::NavStated &start, const Vec3d &grav) {
+    SO3 Rj = start.R_ * dR_;
+    Vec3d vj = start.R_ * dv_ + start.v_ + grav * dt_;
+    Vec3d pj = start.R_ * dp_ + start.p_ + start.v_ * dt_ + 0.5f * grav * dt_ * dt_;
+
+    auto state = NavStated(start.timestamp_ + dt_, Rj, pj, vj);
+    state.bg_ = bg_;
+    state.ba_ = ba_;
+    return state;
+}
+----
+
+ESKF가 보통 현재 상태에서 단일 IMU 측정값으로 다음 시점 상태만 예측하는 것과 달리, 사전 적분은 여러 IMU 측정값을 누적해 임의의 시작 시점으로부터 앞으로 상태를 예측할 수 있습니다.
+
+다음으로 한 방향의 일정한 각속도와 가속도가 주어졌을 때 사전 적분과 직접 적분 사이에 유의미한 차이가 있는지 검증하는 테스트 프로그램을 작성하겠습니다. 이 방법은 코드의 명백한 오류를 잡아내는 데 매우 효과적입니다. 이전 장에서 ESKF를 구현해 두었으므로 ESKF의 예측 과정과 사전 적분을 비교할 수도 있습니다. 초기 상태가 같다면 두 결과는 완전히 일치해야 합니다.
+
+.`src/ch4/test_preintegration.cc`
+[source,cpp]
+----
+TEST(PREINTEGRATION_TEST, ROTATION_TEST) {
+    // 일정한 각속도 조건에서의 사전 적분 테스트
+    double imu_time_span = 0.01;       // IMU 측정 간격
+    Vec3d constant_omega(0, 0, M_PI);  // 초당 180도 각속도, 1초간 회전 시 180도
+    Vec3d gravity(0, 0, -9.8);         // Z축이 위쪽, 중력은 음의 방향
+
+    sad::NavStated start_status(0), end_status(1.0);
+    sad::IMUPreintegration pre_integ;
+
+    // 직접 적분과 비교
+    Sophus::SO3d R;
+    Vec3d t = Vec3d::Zero();
+    Vec3d v = Vec3d::Zero();
+
+    for (int i = 1; i <= 100; ++i) {
+        double time = imu_time_span * i;
+        Vec3d acce = -gravity;  // 가속도계는 위쪽 방향 힘을 측정
+        pre_integ.Integrate(sad::IMU(time, constant_omega, acce), imu_time_span);
+
+        sad::NavStated this_status = pre_integ.Predict(start_status, gravity);
+
+        t = t + v * imu_time_span + 0.5 * gravity * imu_time_span * imu_time_span +
+            0.5 * (R * acce) * imu_time_span * imu_time_span;
+        v = v + gravity * imu_time_span + (R * acce) * imu_time_span;
+        R = R * Sophus::SO3d::exp(constant_omega * imu_time_span);
+
+        // 단순 조건에서 직접 적분과 사전 적분이 동일한 결과를 내는지 검증
+        EXPECT_NEAR(t[0], this_status.p_[0], 1e-2);
+        EXPECT_NEAR(t[1], this_status.p_[1], 1e-2);
+        EXPECT_NEAR(t[2], this_status.p_[2], 1e-2);
+
+        EXPECT_NEAR(v[0], this_status.v_[0], 1e-2);
+        EXPECT_NEAR(v[1], this_status.v_[1], 1e-2);
+        EXPECT_NEAR(v[2], this_status.v_[2], 1e-2);
+
+        EXPECT_NEAR(R.unit_quaternion().x(), this_status.R_.unit_quaternion().x(), 1e-4);
+        EXPECT_NEAR(R.unit_quaternion().y(), this_status.R_.unit_quaternion().y(), 1e-4);
+        EXPECT_NEAR(R.unit_quaternion().z(), this_status.R_.unit_quaternion().z(), 1e-4);
+        EXPECT_NEAR(R.unit_quaternion().w(), this_status.R_.unit_quaternion().w(), 1e-4);
+    }
+
+    end_status = pre_integ.Predict(start_status);
+
+    LOG(INFO) << "preinteg result: ";
+    LOG(INFO) << "end rotation: \n" << end_status.R_.matrix();
+    LOG(INFO) << "end trans: \n" << end_status.p_.transpose();
+    LOG(INFO) << "end v: \n" << end_status.v_.transpose();
+    LOG(INFO) << "direct integ result: ";
+    LOG(INFO) << "end rotation: \n" << R.matrix();
+    LOG(INFO) << "end trans: \n" << t.transpose();
+    LOG(INFO) << "end v: \n" << v.transpose();
+    SUCCEED();
+}
+----
+
+이 코드는 gtest 프레임워크를 사용하여 latexmath:[Z]축 방향의 고정된 각속도 측정값이 주어질 때 IMU 직접 적분과 사전 적분 사이에 큰 차이가 있는지 검증합니다. 같은 파일에는 등가속도 테스트와 ESKF와의 비교 테스트도 들어 있지만, 코드가 거의 유사하므로 여기서는 생략하겠습니다. 독자 여러분이 직접 실행해 사전 적분 모듈의 IMU 연산이 정확히 구현되었는지 확인해 보시기 바랍니다.
+
+==== 사전 적분용 그래프 최적화 정점
+
+다음으로 사전 적분과 관련된 그래프 최적화를 구현하겠습니다. 필터 프레임워크에 비해 그래프 최적화 프레임워크는 약간 더 복잡하지만 활용 측면에서 유연성이 더 뛰어납니다. 그래프 최적화에 필요한 변수와 클래스들을 하나씩 소개하겠습니다.
+
+먼저 15차원 또는 18차원 상태 변수는 그래프 최적화의 정점에 대응해야 하며, 행렬 다양체와 접공간에서의 연산을 위해 일반화 덧셈(generalized addition)을 사용합니다. 이 책에서는 **분해된(bulk)** 형태를 채택하므로 각 상태를 포즈, 속도, 자이로스코프 바이어스, 가속도계 바이어스의 네 가지 정점으로 나눕니다. 뒤의 세 가지는 본질적으로 latexmath:[\mathbb{R}^3] 상의 변수이므로 상속을 이용해 손쉽게 구현할 수 있습니다.
+
+.`src/common/g2o_types.h`
+[source,cpp]
+----
+class VertexPose : public g2o::BaseVertex<6, SE3> {
+public:
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+    VertexPose() {}
+
+    virtual void oplusImpl(const double* update_) {
+        _estimate.so3() = _estimate.so3() * SO3::exp(Eigen::Map<const Vec3d>(&update_[0]));  // 회전 부분
+        _estimate.translation() += Eigen::Map<const Vec3d>(&update_[3]);                     // 병진 부분
+        updateCache();
+    }
+};
+
+/**
+ * 속도 정점, 단순한 Vec3d
+ */
+class VertexVelocity : public g2o::BaseVertex<3, Vec3d> {
+public:
+    VertexVelocity() {}
+    virtual void oplusImpl(const double* update_) {
+        Vec3d uv;
+        uv << update_[0], update_[1], update_[2];
+        setEstimate(estimate() + uv);
+    }
+};
+
+/**
+ * 자이로스코프 바이어스 정점, 역시 Vec3d이며 속도 정점을 상속
+ */
+class VertexGyroBias : public VertexVelocity {
+public:
+    VertexGyroBias() {}
+};
+
+/**
+ * 가속도계 바이어스 정점, Vec3d이며 역시 속도 정점을 상속
+ */
+class VertexAccBias : public VertexVelocity {
+public:
+    VertexAccBias() {}
+};
+----
+
+기본 생성자 등을 생략하고 핵심 구현 부분만 제시했습니다. 회전과 병진은 하나의 ``VertexPose`` 정점에 함께 묶어 두었습니다. 여기서 변수 순서에 특별히 주의해야 합니다. ``VertexPose`` 내부에서는 회전이 먼저 오고 병진이 그다음에 오므로 야코비안 행렬의 열 순서도 반드시 이에 맞춰야 합니다.
+
+==== 사전 적분 기법을 위한 그래프 최적화 간선
+
+이제 이전 장의 GINS 시스템에서 다룬 예측 및 갱신 방정식을 그래프 최적화 형태로 구성하겠습니다. 최적화에 필요한 간선들을 정리하면 다음과 같습니다.
+
+. 사전 적분 간선: 이전 시점의 15차원 상태로부터 다음 시점의 회전, 병진, 속도를 제약합니다.
+. 바이어스 랜덤 워크 간선(2종): 두 시점 사이의 바이어스 상태를 연결합니다.
+. GNSS 관측 간선: 6자유도 관측값을 사용하므로 단일 시점의 포즈 정점과 연결됩니다.
+. 사전(prior) 정보 간선: 이전 시점의 상태 분포를 나타내며 해당 시점의 15차원 상태와 연결됩니다.
+. 휠 오도미터 관측 간선: 해당 시점의 속도 정점과 연결됩니다.
+
+이 구성 요소들을 차례대로 구현하겠습니다. 먼저 가장 복잡한 사전 적분 간선입니다. 오차 함수와 야코비안 함수는 다음과 같습니다.
+
+.`src/ch4/g2o_types.cc`
+[source,cpp]
+----
+class EdgeInertial : public g2o::BaseMultiEdge<9, Vec9d> {
+public:
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+    /**
+     * 생성자에서 사전 적분 클래스 객체를 지정해야 함
+     * @param preinteg   사전 적분 객체 포인터
+     * @param gravity    중력 벡터
+     * @param weight     가중치
+     */
+    EdgeInertial(std::shared_ptr<IMUPreintegration> preinteg, const Vec3d& gravity, double weight = 1.0);
+
+    void computeError() override;
+    void linearizeOplus() override;
+private:
+    const double dt_;
+    std::shared_ptr<IMUPreintegration> preint_ = nullptr;
+    Vec3d grav_;
+};
+
+EdgeInertial::EdgeInertial(std::shared_ptr<IMUPreintegration> preinteg, const Vec3d& gravity, double weight)
+    : preint_(preinteg), dt_(preinteg->dt_) {
+    resize(6);  // 연결된 정점 6개
+    grav_ = gravity;
+    setInformation(preinteg->cov_.inverse() * weight);
+}
+
+void EdgeInertial::computeError() {
+    auto* p1 = dynamic_cast<const VertexPose*>(_vertices[0]);
+    auto* v1 = dynamic_cast<const VertexVelocity*>(_vertices[1]);
+    auto* bg1 = dynamic_cast<const VertexGyroBias*>(_vertices[2]);
+    auto* ba1 = dynamic_cast<const VertexAccBias*>(_vertices[3]);
+    auto* p2 = dynamic_cast<const VertexPose*>(_vertices[4]);
+    auto* v2 = dynamic_cast<const VertexVelocity*>(_vertices[5]);
+
+    Vec3d bg = bg1->estimate();
+    Vec3d ba = ba1->estimate();
+
+    const SO3 dR = preint_->GetDeltaRotation(bg);
+    const Vec3d dv = preint_->GetDeltaVelocity(bg, ba);
+    const Vec3d dp = preint_->GetDeltaPosition(bg, ba);
+
+    /// 사전 적분 오차 항 (4.41)
+    const Vec3d er = (dR.inverse() * p1->estimate().so3().inverse() * p2->estimate().so3()).log();
+    Mat3d RiT = p1->estimate().so3().inverse().matrix();
+    const Vec3d ev = RiT * (v2->estimate() - v1->estimate() - grav_ * dt_) - dv;
+    const Vec3d ep = RiT * (p2->estimate().translation() - p1->estimate().translation() - v1->estimate() * dt_ -
+                            grav_ * dt_ * dt_ / 2) -
+                     dp;
+    _error << er, ev, ep;
+}
+
+void EdgeInertial::linearizeOplus() {
+    auto* p1 = dynamic_cast<const VertexPose*>(_vertices[0]);
+    auto* v1 = dynamic_cast<const VertexVelocity*>(_vertices[1]);
+    auto* bg1 = dynamic_cast<const VertexGyroBias*>(_vertices[2]);
+    auto* ba1 = dynamic_cast<const VertexAccBias*>(_vertices[3]);
+    auto* p2 = dynamic_cast<const VertexPose*>(_vertices[4]);
+    auto* v2 = dynamic_cast<const VertexVelocity*>(_vertices[5]);
+
+    Vec3d bg = bg1->estimate();
+    Vec3d ba = ba1->estimate();
+    Vec3d dbg = bg - preint_->bg_;
+
+    // 중간 기호
+    const SO3 R1 = p1->estimate().so3();
+    const SO3 R1T = R1.inverse();
+    const SO3 R2 = p2->estimate().so3();
+
+    auto dR_dbg = preint_->dR_dbg_;
+    auto dv_dbg = preint_->dV_dbg_;
+    auto dp_dbg = preint_->dP_dbg_;
+    auto dv_dba = preint_->dV_dba_;
+    auto dp_dba = preint_->dP_dba_;
+
+    // 추정값
+    Vec3d vi = v1->estimate();
+    Vec3d vj = v2->estimate();
+    Vec3d pi = p1->estimate().translation();
+    Vec3d pj = p2->estimate().translation();
+
+    const SO3 dR = preint_->GetDeltaRotation(bg);
+    const SO3 eR = SO3(dR).inverse() * R1T * R2;
+    const Vec3d er = eR.log();
+    const Mat3d invJr = SO3::jr_inv(eR);
+
+    /// 야코비안 행렬
+    /// 세 가지 인덱스가 있음에 주의: 정점 인덱스, 오차 행, 정점 내부 변수 열
+    /// 변수 순서: pose1(R1,p1), v1, bg1, ba1, pose2(R2,p2), v2
+    /// 잔차 순서: eR, ev, ep (잔차 순서가 행, 변수 순서가 열)
+
+    //       | R1 | p1 | v1 | bg1 | ba1 | R2 | p2 | v2 |
+    //  vert | 0       | 1  | 2   | 3   | 4       | 5  |
+    //  col  | 0    3  | 0  | 0   | 0   | 0    3  | 0  |
+    //    row
+    //  eR 0 |
+    //  ev 3 |
+    //  ep 6 |
+
+    /// R1에 대한 잔차 미분, 9x3
+    _jacobianOplus[0].setZero();
+    // dR/dR1, 4.42
+    _jacobianOplus[0].block<3, 3>(0, 0) = -invJr * (R2.inverse() * R1).matrix();
+    // dv/dR1, 4.47
+    _jacobianOplus[0].block<3, 3>(3, 0) = SO3::hat(R1T * (vj - vi - grav_ * dt_));
+    // dp/dR1, 4.48d
+    _jacobianOplus[0].block<3, 3>(6, 0) = SO3::hat(R1T * (pj - pi - v1->estimate() * dt_ - 0.5 * grav_ * dt_ * dt_));
+
+    /// p1에 대한 잔차 미분, 9x3
+    // dp/dp1, 4.48a
+    _jacobianOplus[0].block<3, 3>(6, 3) = -R1T.matrix();
+
+    /// v1에 대한 잔차 미분, 9x3
+    _jacobianOplus[1].setZero();
+    // dv/dv1, 4.46a
+    _jacobianOplus[1].block<3, 3>(3, 0) = -R1T.matrix();
+    // dp/dv1, 4.48c
+    _jacobianOplus[1].block<3, 3>(6, 0) = -R1T.matrix() * dt_;
+
+    /// bg1에 대한 잔차 미분
+    _jacobianOplus[2].setZero();
+    // dR/dbg1, 4.45
+    _jacobianOplus[2].block<3, 3>(0, 0) = -invJr * eR.inverse().matrix() * SO3::jr((dR_dbg * dbg).eval()) * dR_dbg;
+    // dv/dbg1
+    _jacobianOplus[2].block<3, 3>(3, 0) = -dv_dbg;
+    // dp/dbg1
+    _jacobianOplus[2].block<3, 3>(6, 0) = -dp_dbg;
+
+    /// ba1에 대한 잔차 미분
+    _jacobianOplus[3].setZero();
+    // dv/dba1
+    _jacobianOplus[3].block<3, 3>(3, 0) = -dv_dba;
+    // dp/dba1
+    _jacobianOplus[3].block<3, 3>(6, 0) = -dp_dba;
+
+    /// pose2에 대한 잔차 미분
+    _jacobianOplus[4].setZero();
+    // dr/dr2, 4.43
+    _jacobianOplus[4].block<3, 3>(0, 0) = invJr;
+    // dp/dp2, 4.48b
+    _jacobianOplus[4].block<3, 3>(6, 3) = R1T.matrix();
+
+    /// v2에 대한 잔차 미분
+    _jacobianOplus[5].setZero();
+    // dv/dv2, 4.46b
+    _jacobianOplus[5].block<3, 3>(3, 0) = R1T.matrix();  // OK
+}
+----
+
+독자들이 비교해 볼 수 있도록 주석에 해당하는 수식 번호도 적어 두었습니다. 구현할 때는 야코비안 행렬의 순서에 각별히 주의해야 합니다. 여기에는 실제로 **어떤 정점인지**, **오차 항의 몇 번째 행인지**, **정점 내부 변수의 몇 번째 열인지**라는 세 가지 인덱스가 존재합니다. 예를 들어 두 번째 포즈의 병진 부분인 latexmath:[\mathbf{p}_j]에 대한 사전 적분 latexmath:[\Delta \tilde{\mathbf{p}}_{ij}]의 야코비안 블록을 채우려면 4번 정점, 6번 행, 3번 열에 배치해야 합니다. 여기서 4번 정점은 시점 latexmath:[j]의 포즈 정점이 사전 적분 간선의 4번째(0부터 시작) 정점임을 뜻하고, 6번 행은 latexmath:[\delta \tilde{\mathbf{p}}_{ij}]가 사전 적분 관측 벡터에서 6번째 행부터 시작함을 뜻하며, 3번 열은 latexmath:[\mathbf{p}_j]가 ``VertexPose`` 내부에서 3번째 열부터 시작함을 뜻합니다. 어떤 최적화 프레임워크를 사용하든 야코비안을 직접 정의할 때는 다중 정점 연결에서 이러한 행렬 블록 순서 문제를 반드시 마주하게 되며, 실수가 가장 잦은 부분이기도 합니다.
+
+이제 바이어스, GNSS, 사전 상태, 오도메트리 간선을 정의하겠습니다. 두 바이어스 간선은 본질적으로 동일하므로 하나만 제시하겠습니다.
+
+.`src/common/g2o_types.h`
+[source,cpp]
+----
+class EdgeGyroRW : public g2o::BaseBinaryEdge<3, Vec3d, VertexGyroBias, VertexGyroBias> {
+public:
+    void computeError() {
+        const VertexGyroBias* VG1 = static_cast<const VertexGyroBias*>(_vertices[0]);
+        const VertexGyroBias* VG2 = static_cast<const VertexGyroBias*>(_vertices[1]);
+        _error = VG2->estimate() - VG1->estimate();
+    }
+
+    virtual void linearizeOplus() {
+        _jacobianOplusXi = -Mat3d::Identity();
+        _jacobianOplusXj.setIdentity();
+    }
+};
+
+/**
+ * 이전 프레임 IMU의 pvq 및 바이어스에 대한 사전(prior) 간선
+ * 정보 행렬은 외부에서 지정(시간 윈도우 주변화 등으로 획득)
+ *
+ * 정점 순서: pose, v, bg, ba
+ * 잔차 순서: R, p, v, bg, ba (15차원)
+ */
+class EdgePriorPoseNavState : public g2o::BaseMultiEdge<15, Vec15d> {
+public:
+    void computeError();
+    virtual void linearizeOplus();
+    NavStated state_;
+};
+
+void EdgePriorPoseNavState::computeError() {
+    auto* vp = dynamic_cast<const VertexPose*>(_vertices[0]);
+    auto* vv = dynamic_cast<const VertexVelocity*>(_vertices[1]);
+    auto* vg = dynamic_cast<const VertexGyroBias*>(_vertices[2]);
+    auto* va = dynamic_cast<const VertexAccBias*>(_vertices[3]);
+
+    const Vec3d er = SO3(state_.R_.matrix().transpose() * vp->estimate().so3().matrix()).log();
+    const Vec3d ep = vp->estimate().translation() - state_.p_;
+    const Vec3d ev = vv->estimate() - state_.v_;
+    const Vec3d ebg = vg->estimate() - state_.bg_;
+    const Vec3d eba = va->estimate() - state_.ba_;
+
+    _error << er, ep, ev, ebg, eba;
+}
+
+void EdgePriorPoseNavState::linearizeOplus() {
+    const auto* vp = dynamic_cast<const VertexPose*>(_vertices[0]);
+    const Vec3d er = SO3(state_.R_.matrix().transpose() * vp->estimate().so3().matrix()).log();
+
+    /// 세 가지 인덱스에 주의: 정점 인덱스, 오차 행, 정점 내부 변수 열
+    _jacobianOplus[0].setZero();
+    _jacobianOplus[0].block<3, 3>(0, 0) = SO3::jr_inv(er);    // dr/dr
+    _jacobianOplus[0].block<3, 3>(3, 3) = Mat3d::Identity();  // dp/dp
+    _jacobianOplus[1].setZero();
+    _jacobianOplus[1].block<3, 3>(6, 0) = Mat3d::Identity();  // dv/dv
+    _jacobianOplus[2].setZero();
+    _jacobianOplus[2].block<3, 3>(9, 0) = Mat3d::Identity();  // dbg/dbg
+    _jacobianOplus[3].setZero();
+    _jacobianOplus[3].block<3, 3>(12, 0) = Mat3d::Identity();  // dba/dba
+}
+
+class EdgeGNSS : public g2o::BaseUnaryEdge<6, SE3, VertexPose> {
+public:
+    void computeError() override {
+        VertexPose* v = (VertexPose*)_vertices[0];
+        _error.head<3>() = (_measurement.so3().inverse() * v->estimate().so3()).log();
+        _error.tail<3>() = v->estimate().translation() - _measurement.translation();
+    };
+
+    void linearizeOplus() override {
+        VertexPose* v = (VertexPose*)_vertices[0];
+        // 야코비안 6x6
+        _jacobianOplusXi.setZero();
+        _jacobianOplusXi.block<3, 3>(0, 0) = (_measurement.so3().inverse() * v->estimate().so3()).jr_inv();  // dR/dR
+        _jacobianOplusXi.block<3, 3>(3, 3) = Mat3d::Identity();
+    }
+};
+----
+
+이곳의 야코비안 행렬 대부분은 매우 직관적이므로 독자 여러분이 직접 유도해 볼 수 있을 것입니다.
+
+==== 사전 적분과 그래프 최적화 기반의 GINS 구현
+
+마지막으로 앞서 정의한 그래프 최적화 간선들을 활용해 ESKF와 유사한 GNSS/INS 융합 위치 추정 시스템을 구현하겠습니다. 이 실험을 통해 그래프 최적화와 필터 기반 접근법의 공통점과 차이점을 더 깊이 이해할 수 있습니다. 그래프 최적화 기반 GINS 시스템 역시 기본 흐름은 ESKF와 거의 같으며, 초기 IMU 바이어스와 중력 방향을 결정하기 위한 정적 IMU 초기화가 필요합니다. 이 논리적 과정은 별도 클래스에 캡슐화하고, 여기서는 그래프 최적화 모델이 어떻게 구성되는지에 초점을 맞추겠습니다. 기본 작업 흐름은 다음과 같습니다.
+
+. 외부 정적 IMU 초기화 알고리즘으로 초기 바이어스와 중력 방향을 구한 뒤, 자세 정보를 포함한 첫 번째 GNSS 측정값으로 초기 위치와 자세를 결정합니다. IMU와 GNSS 데이터가 모두 들어오면 예측과 최적화를 시작합니다.
+. IMU 데이터가 도착하면 사전 적분기를 사용해 IMU 적분 정보를 누적합니다.
+. 오도메트리 데이터가 도착하면 가장 최근의 속도 관측값으로 기록해 둡니다.
+. GNSS 데이터가 도착하면 **이전 시점**의 GNSS와 **현재 시점**의 GNSS 사이에 그래프 최적화 문제를 구성합니다. 정점과 간선은 다음과 같이 정의됩니다.
+* 정점: 이전 시점과 현재 시점 각각의 포즈, 속도, 두 바이어스(자이로 및 가속도계)로 총 8개의 정점.
+* 간선: 두 시점 사이의 사전 적분 관측 간선, 양 시점의 GNSS 관측 간선, 이전 시점의 사전(prior) 간선, 두 개의 바이어스 랜덤 워크 간선, 그리고 속도 관측 간선으로 총 7개의 간선.
+. IMU 사전 적분의 예측값을 최적화 초기값으로 사용합니다. 물론 GNSS 관측값으로 초기화할 수도 있습니다. 두 초기화 방식의 출발점은 다르지만 현재 구현에서는 비슷한 결과를 냅니다. 독자 여러분이 두 방식을 모두 실험해 보시기 바랍니다.
+
+[[fig-real-factor-graph]]
+.GINS 사례 연구에서 사용된 실제 그래프 최적화 구조
+image::preintegration-real-factor-graph.png[GINS 사례 연구에서 사용된 실제 그래프 최적화 구조]
+
+전체 그래프 최적화 구조는 <<fig-real-factor-graph>>에 나타나 있습니다. IMU, Odom, GNSS 관측값을 처리하는 GINS 클래스를 다음과 같이 구현합니다.
+
+.`src/ch4/gins_pre_integ.cc`
+[source,cpp]
+----
+void GinsPreInteg::AddImu(const IMU& imu) {
+    if (first_gnss_received_ && first_imu_received_) {
+        pre_integ_->Integrate(imu, imu.timestamp_ - last_imu_.timestamp_);
+    }
+
+    first_imu_received_ = true;
+    last_imu_ = imu;
+    current_time_ = imu.timestamp_;
+}
+
+void GinsPreInteg::AddOdom(const sad::Odom& odom) {
+    last_odom_ = odom;
+    last_odom_set_ = true;
+}
+
+void GinsPreInteg::AddGnss(const GNSS& gnss) {
+    this_frame_ = std::make_shared<NavStated>(current_time_);
+    this_gnss_ = gnss;
+
+    if (!first_gnss_received_) {
+        if (!gnss.heading_valid_) {
+            // 첫 번째 GNSS는 유효한 방위각을 가져야 함
+            return;
+        }
+
+        // 첫 번째 GNSS 측정값으로 초기 포즈 설정
+        this_frame_->timestamp_ = gnss.unix_time_;
+        this_frame_->p_ = gnss.utm_pose_.translation();
+        this_frame_->R_ = gnss.utm_pose_.so3();
+        this_frame_->v_.setZero();
+        this_frame_->bg_ = options_.preinteg_options_.init_bg_;
+        this_frame_->ba_ = options_.preinteg_options_.init_ba_;
+
+        pre_integ_ = std::make_shared<IMUPreintegration>(options_.preinteg_options_);
+
+        last_frame_ = this_frame_;
+        last_gnss_ = this_gnss_;
+        first_gnss_received_ = true;
+        current_time_ = gnss.unix_time_;
+        return;
+    }
+
+    current_time_ = gnss.unix_time_;
+    *this_frame_ = pre_integ_->Predict(*last_frame_, options_.gravity_);
+
+    Optimize();
+
+    last_frame_ = this_frame_;
+    last_gnss_ = this_gnss_;
+}
+----
+
+처리 함수들은 주로 전체 흐름을 제어하며, 핵심 내용은 ``Optimize`` 함수에 담겨 있습니다.
+
+.`src/ch4/gins_pre_integ.cc`
+[source,cpp]
+----
+void GinsPreInteg::Optimize() {
+    if (pre_integ_->dt_ < 1e-3) {
+        // 적분된 데이터가 없음
+        return;
+    }
+
+    LOG(INFO) << "calling optimization";
+
+    using BlockSolverType = g2o::BlockSolverX;
+    using LinearSolverType = g2o::LinearSolverEigen<BlockSolverType::PoseMatrixType>;
+
+    auto* solver = new g2o::OptimizationAlgorithmLevenberg(
+        g2o::make_unique<BlockSolverType>(g2o::make_unique<LinearSolverType>()));
+    g2o::SparseOptimizer optimizer;
+    optimizer.setAlgorithm(solver);
+
+    // 이전 시점 정점: pose, v, bg, ba
+    auto v0_pose = new VertexPose();
+    v0_pose->setId(0);
+    v0_pose->setEstimate(last_frame_->GetSE3());
+    optimizer.addVertex(v0_pose);
+
+    auto v0_vel = new VertexVelocity();
+    v0_vel->setId(1);
+    v0_vel->setEstimate(last_frame_->v_);
+    optimizer.addVertex(v0_vel);
+
+    auto v0_bg = new VertexGyroBias();
+    v0_bg->setId(2);
+    v0_bg->setEstimate(last_frame_->bg_);
+    optimizer.addVertex(v0_bg);
+
+    auto v0_ba = new VertexAccBias();
+    v0_ba->setId(3);
+    v0_ba->setEstimate(last_frame_->ba_);
+    optimizer.addVertex(v0_ba);
+
+    // 현재 시점 정점: pose, v, bg, ba
+    auto v1_pose = new VertexPose();
+    v1_pose->setId(4);
+    v1_pose->setEstimate(this_frame_->GetSE3());
+    optimizer.addVertex(v1_pose);
+
+    auto v1_vel = new VertexVelocity();
+    v1_vel->setId(5);
+    v1_vel->setEstimate(this_frame_->v_);
+    optimizer.addVertex(v1_vel);
+
+    auto v1_bg = new VertexGyroBias();
+    v1_bg->setId(6);
+    v1_bg->setEstimate(this_frame_->bg_);
+    optimizer.addVertex(v1_bg);
+
+    auto v1_ba = new VertexAccBias();
+    v1_ba->setId(7);
+    v1_ba->setEstimate(this_frame_->ba_);
+    optimizer.addVertex(v1_ba);
+
+    // 사전 적분 간선
+    auto edge_inertial = new EdgeInertial(pre_integ_, options_.gravity_);
+    edge_inertial->setVertex(0, v0_pose);
+    edge_inertial->setVertex(1, v0_vel);
+    edge_inertial->setVertex(2, v0_bg);
+    edge_inertial->setVertex(3, v0_ba);
+    edge_inertial->setVertex(4, v1_pose);
+    edge_inertial->setVertex(5, v1_vel);
+    auto* rk = new g2o::RobustKernelHuber();
+    rk->setDelta(200.0);
+    edge_inertial->setRobustKernel(rk);
+    optimizer.addEdge(edge_inertial);
+
+    // 바이어스 랜덤 워크 간선
+    auto* edge_gyro_rw = new EdgeGyroRW();
+    edge_gyro_rw->setVertex(0, v0_bg);
+    edge_gyro_rw->setVertex(1, v1_bg);
+    edge_gyro_rw->setInformation(options_.bg_rw_info_);
+    optimizer.addEdge(edge_gyro_rw);
+
+    auto* edge_acc_rw = new EdgeAccRW();
+    edge_acc_rw->setVertex(0, v0_ba);
+    edge_acc_rw->setVertex(1, v1_ba);
+    edge_acc_rw->setInformation(options_.ba_rw_info_);
+    optimizer.addEdge(edge_acc_rw);
+
+    // 이전 시점 사전(prior) 간선
+    auto* edge_prior = new EdgePriorPoseNavState(*last_frame_, prior_info_);
+    edge_prior->setVertex(0, v0_pose);
+    edge_prior->setVertex(1, v0_vel);
+    edge_prior->setVertex(2, v0_bg);
+    edge_prior->setVertex(3, v0_ba);
+    optimizer.addEdge(edge_prior);
+
+    // GNSS 간선
+    auto edge_gnss0 = new EdgeGNSS(v0_pose, last_gnss_.utm_pose_);
+    edge_gnss0->setInformation(options_.gnss_info_);
+    optimizer.addEdge(edge_gnss0);
+
+    auto edge_gnss1 = new EdgeGNSS(v1_pose, this_gnss_.utm_pose_);
+    edge_gnss1->setInformation(options_.gnss_info_);
+    optimizer.addEdge(edge_gnss1);
+
+    // Odom 간선
+    EdgeEncoder3D* edge_odom = nullptr;
+    Vec3d vel_world = Vec3d::Zero();
+    Vec3d vel_odom = Vec3d::Zero();
+    if (last_odom_set_) {
+        // 속도 관측값
+        double velo_l =
+            options_.wheel_radius_ * last_odom_.left_pulse_ / options_.circle_pulse_ * 2 * M_PI / options_.odom_span_;
+        double velo_r =
+            options_.wheel_radius_ * last_odom_.right_pulse_ / options_.circle_pulse_ * 2 * M_PI / options_.odom_span_;
+        double average_vel = 0.5 * (velo_l + velo_r);
+        vel_odom = Vec3d(average_vel, 0.0, 0.0);
+        vel_world = this_frame_->R_ * vel_odom;
+
+        edge_odom = new EdgeEncoder3D(v1_vel, vel_world);
+        edge_odom->setInformation(options_.odom_info_);
+        optimizer.addEdge(edge_odom);
+    }
+
+    optimizer.setVerbose(options_.verbose_);
+    optimizer.initializeOptimization();
+    optimizer.optimize(20);
+
+    // 일부 출력 함수 생략
+
+    // 적분기 초기화
+    options_.preinteg_options_.init_bg_ = this_frame_->bg_;
+    options_.preinteg_options_.init_ba_ = this_frame_->ba_;
+    pre_integ_ = std::make_shared<IMUPreintegration>(options_.preinteg_options_);
+}
+----
+
+일부 로그 출력 및 결과 회수 단계는 생략했습니다. 코드를 통해 전체 최적화 모델이 어떻게 구성되고 풀리는지 한눈에 볼 수 있습니다. 정점을 모듈식으로 분리하는 접근법은 정점의 종류와 개수가 많아 구현이 다소 복잡해집니다. 독자 여러분께서는 이 프로그램을 컴파일한 뒤 gflags로 입력 파일을 지정하여 실행해 보시기 바랍니다. 테스트 프로그램 소스 코드는 이전 장과 유사하므로 다시 싣지 않겠습니다. 터미널에서 다음 명령을 실행합니다.
+
+.터미널 명령
+[source,bash]
+----
+bin/run_gins_pre_integ --txt_path ./data/ch3/10.txt
+----
+
+[[fig-gins-preinteg]]
+.사전 적분 그래프 최적화 기반 GINS 실행 화면
+image::preintegration-gins-preinteg.png[사전 적분 그래프 최적화 기반 GINS 실행 화면]
+
+이 프로그램도 마찬가지로 실시간 결과와 상태 변수 텍스트 파일을 출력합니다. 실시간 결과는 <<fig-gins-preinteg>>에 나타나 있으며, 궤적 결과는 이전 장의 스크립트를 사용하여 그래프로 그릴 수 있습니다.
+
+.터미널 명령
+[source,bash]
+----
+python3 scripts/plot_ch3_state.py ./data/ch4/gins_preintg.txt
+----
+
+상태 그래프는 <<fig-preintegration-gins>>에 제시되어 있습니다. 전반적으로 이전 장과 유사하며 속도 상태도 예상 범위 안에 들어옵니다. 다만 이번 장의 GINS는 Odom 주기에서 직접 최적화를 수행하지 않기 때문에 GNSS 관측이 끊어지는 구간에서는 순수 IMU 예측이 여전히 국소적으로 발산합니다. 이제 이 프로그램의 접근 방식과 ESKF와의 차이점을 정리해 보겠습니다.
+
+. ESKF와 비교할 때 사전 적분 기반 그래프 최적화는 IMU 측정값을 누적할 수 있습니다. 누적 기간이나 반복 횟수를 수동으로 선택할 수 있는 반면, ESKF는 기본적으로 단일 시점의 IMU 데이터로 한 번만 예측하고 갱신합니다.
+. 사전 적분 간선(팩터 그래프 용어로는 IMU 팩터 또는 사전 적분 팩터footnote:[이 책에서는 그래프 최적화와 팩터 그래프 개념을 구분하지 않습니다. 실제로 두 개념은 본질적으로 같기 때문입니다. 문맥에 따라 **최적화 간선**이라 부르기도 하고 **최적화 팩터**라 부르기도 합니다. 개념적으로는 **팩터**가 **간선**보다 직관적이므로 논의할 때는 여러 팩터라고 표현하면서도 구현할 때는 간선 클래스로 작성하는 경우가 많습니다.])은 매우 유연한 팩터입니다. 연결된 여섯 개의 정점이 모두 변할 수 있습니다. 상태가 임의로 움직이는 것을 막으려면 보통 다른 팩터들과 함께 사용해야 합니다. 여기서는 양 끝의 GNSS 팩터가 포즈 변화를 제약하고, Odom 팩터가 속도 변화를 제약하며, 두 바이어스 팩터는 바이어스의 절대값을 제한하지 않으면서 변화량을 제약합니다.
+. 사전(prior) 팩터는 추정 결과를 더 부드럽게 만들어 줍니다. 엄밀히 말해 사전 팩터의 공분산 행렬은 주변화(marginalization)를 통해 처리해야 합니다. 이번 장은 사전 적분 원리에 집중하므로 구현을 단순화하기 위해 사전 팩터에 고정된 정보 행렬을 설정했습니다. <<ch-08,8장>>에서 사전 팩터의 정보 행렬 설정과 구현을 자세히 다루겠습니다. 독자 여러분이 이 팩터를 제거했을 때 궤적 추정에 어떤 영향이 있는지 직접 확인해 보시기 바랍니다.
+. 그래프 최적화는 커널 함수를 설정하거나 각 팩터의 오차 기여도를 확인하기 편리해, 어느 부분이 최적화를 주도하는지 쉽게 파악할 수 있습니다. 예를 들어 정상 RTK 관측값과 비정상 RTK 관측값의 잔차를 분석해 GNSS 측정의 신뢰도를 판단할 수 있습니다. 이후 장에서는 더 강건한 결과를 얻기 위해 최적화 흐름을 제어하는 방법도 소개하겠습니다. 디버그 출력을 켜서 직접 확인해 보시기 바랍니다.
+. 추가 계산 때문에 그래프 최적화는 필터 기반 방식보다 눈에 띄게 시간이 더 걸립니다. 그러나 지능형 차량의 연산 성능이 크게 향상됨에 따라 이제 많은 실시간 응용에서도 그래프 최적화를 효과적으로 활용할 수 있게 되었습니다.
+
+[[fig-preintegration-gins]]
+.사전 적분 그래프 최적화 기반 GINS의 상태 추정 결과
+image::preintegration-preintegration-gins-out.png[사전 적분 그래프 최적화 기반 GINS의 상태 추정 결과]
+
+=== 요약
+
+마지막으로 이번 장의 내용을 요약하겠습니다.
+
+이번 장에서는 측정 모델, 잡음 모델, 야코비안 유도, 바이어스 처리를 포함해 IMU 사전 적분의 기본 원리를 살펴보았습니다. 독자 여러분은 실무에서 사전 적분을 다음과 같이 유연하게 활용할 수 있습니다.
+
+* 최적화를 고려하지 않는다면 사전 적분은 직접 적분과 완전히 동등하며, 미래 상태를 예측하는 데 사용할 수 있습니다.
+* 최적화에서 사용할 때 사전 적분은 두 프레임 사이의 상대 운동을 편리하게 모델링합니다. IMU 바이어스가 고정되어 있다면 사전 적분 모델이 크게 단순화되고, 바이어스를 함께 고려한다면 사전 적분 측정값을 그에 맞게 보정해야 합니다.
+* 사전 적분 모델은 다른 그래프 기반 최적화 모델과 손쉽게 결합해 하나의 문제로 함께 최적화할 수 있습니다. 또한 적분 시간, 최적화할 프레임 수 등을 자유롭게 구성할 수 있어 필터 기반 기법보다 훨씬 높은 자유도를 제공합니다.
+
+독자 여러분께서는 이번 장의 내용을 이전 장과 비교해 보며 두 가지 서로 다른 방법론이 같은 문제를 어떻게 풀어내는지 살펴보시기 바랍니다. 이는 다양한 분야의 연구자와 개발자에게 좋은 통찰을 줄 것입니다.
+
+=== 연습문제
+
+. 수치 미분 도구를 사용하여 사전 적분의 야코비안 행렬이 올바르게 유도되고 구현되었는지 검증하시오.
+. g2o 버전을 바탕으로 Ceres 기반의 사전 적분 DR(추측 항법) 버전을 구현하시오.
+. 바이어스 드리프트가 없다고 가정하고 단순화된 사전 적분 모델을 유도하시오. 이를 ESKF 방식과 비교하면 어떠한가?
+. <<sec-preinteg-graph>>에서 언급한 대안적 정의에 따라 사전 적분 잔차를 정의하고, 잔차 형태와 각 상태 변수에 대한 야코비안을 유도한 뒤 계산상의 이점이 있는지 논의하시오.
+. 중간 계산 결과를 캐싱해 중복 계산을 피하는 방식으로 사전 적분의 일부 야코비안 계산을 단순화하시오.
+. 사전 적분 기반 GINS 시스템에서 RTK 관측값이 장시간 들어오지 않을 때 위치 추정값이 발산하는 것을 어떻게 막을 수 있을지 고민해 보시오. 오도메트리를 이용해 최적화를 트리거하는 방법을 구현하시오.

@@ -1,0 +1,1835 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-03]]
+== 관성 항법과 통합 항법
+
+이 장에서는 관성 항법과 통합 항법의 가장 기초적인 기법을 소개합니다. 실제로 전통적인 항법 분야에서 일한다면 통합 항법 수준의 세부 사항을 다듬는 일이 기본 업무가 될 것입니다. 하지만 이 책은 책의 초반부에서부터 전통적인 관성 항법과 라이다 위치 추정의 융합 측위 지식을 함께 다루는 것을 목표로 합니다.
+
+이 장에서는 먼저 IMU(관성 측정 장치)와 위성 측위의 기초를 살펴봅니다. IMU의 **측정 모델**과 **잡음 모델**을 논의하고 적분 결과를 직접 시연해 보겠습니다. 그 과정에서 IMU만으로 시스템 상태를 추정하는 것은 현실적이지 않으며, 특히 저가형 MEMS IMU를 사용하면 위치 추정치가 빠르게 발산한다는 사실을 확인하게 됩니다. 이어서 오차 상태 칼만 필터(ESKF)를 이용해 간단한 통합 항법 방식을 구현합니다. 이 방식은 전통적인 통합 항법의 원리와 일치하지만, 다양체(manifold) 표기법을 사용하며 복잡한 보상 파라미터는 도입하지 않습니다. 이를 극도로 단순화된 통합 항법 기법으로 생각하셔도 좋습니다. 이 구조는 통합 항법 기능을 수행할 뿐만 아니라 이후 장에서 다룰 다른 센서 데이터와도 유연하게 결합할 수 있습니다. 이러한 접근을 통해 독자 여러분이 전통적 이론과 현대적 이론의 차이를 명확히 이해하고, 각자의 연구 방향에 영감을 얻을 수 있기를 바랍니다.
+
+[[sec-imu-kinematic]]
+=== IMU 시스템의 운동학
+
+==== 운동학
+
+**IMU(Inertial Measurement Unit, 관성 측정 장치)**는 이제 매우 흔한 장치가 되었습니다. 자동차, 스마트폰, 시계, 헬멧, 심지어 축구공에 이르기까지 대부분의 전자 기기에서 IMU를 찾아볼 수 있습니다. 크기가 작고 장치에 장착하기만 하면 효과적인 국소 움직임 추정을 제공하므로 다양한 흥미로운 기능을 구현할 수 있습니다. 자율주행 분야에서도 관성 항법 장치는 기본적인 측위 장치입니다. 관성 항법이 제공하는 위치 추정은 기본적으로 외부 환경이나 다른 센서 데이터에 의존하지 않아 범용성과 신뢰성이 높습니다.
+
+일반적인 6축 IMU는 **자이로스코프(gyroscope)**와 **가속도계(accelerometer)**로 구성됩니다. 두 센서 모두 물체의 관성을 측정하지만 구현 방식은 저가형 MEMS(미세전자기계시스템) 관성 항법 장치부터 고가의 광섬유 자이로스코프까지 다양합니다(<<fig-real-imus>>). 방식은 달라도 목표는 모두 물체의 관성을 정확하게 측정하는 것입니다. 이 책의 목적은 IMU의 종류나 하드웨어적 동작 원리를 소개하는 것이 아니라,footnote:[IMU가 각속도와 가속도를 측정하는 구체적인 물리적 원리에 관심이 있다면 IMU의 제작 및 측정 원리에 중점을 둔 문헌(예: <<Qin2014>>, <<Yan2019>>)을 참고하시기 바랍니다.] 융합 측위와 상태 추정의 관점에서 IMU의 수학적 모델 특성을 살펴보고, 더 나아가 라이다 및 비전 시스템에서의 활용법을 다루는 것입니다.
+
+IMU는 보통 움직이는 시스템에 장착되며, 우리는 이동하는 운반체의 관성을 측정해 물체 자체의 상태를 추론합니다. 이러한 관성 관련 물리량은 대개 위치와 회전 자체가 아니라 그 미분값입니다. IMU의 자이로스코프는 물체의 **각속도**를 측정하고, 가속도계는 물체의 **가속도**를 측정합니다. 내부적으로는 힘이나 시간 같은 다른 물리량을 바탕으로 각속도와 가속도를 계산하지만, 외부 관점에서는 각속도 및 가속도 측정값이 얼마나 정확한지, 그리고 이 값들이 차량의 위치 및 자세와 어떤 관계를 맺는지만 신경 쓰면 됩니다.
+
+앞에서 소개한 운동학을 바탕으로 연속 시간에서의 운동학 방정식을 간단히 쓸 수 있습니다.footnote:[이 책의 수학 기호는 가능한 한 간결하게 유지합니다. 본문 전반의 일관성을 유지하면서 다양한 하첨자와 상첨자를 붙이는 것을 가급적 피합니다. 다만 대부분의 기존 문헌은 하첨자와 상첨자를 모두 표기한 완전한 기호를 사용하는 경향이 있습니다(<<Huai2018>>). 이 때문에 수식이 다소 복잡해 보일 수 있으나, 독자 여러분께서는 문헌별 표기 습관의 차이를 구분하실 수 있어야 합니다.]
+
+[[eq-motion-equation]]
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{R}} &= \mathbf{R} \boldsymbol{\omega}^\wedge, \quad \text{or} \quad \dot{\mathbf{q}} = \frac{1}{2} \mathbf{q} \boldsymbol{\omega}, \\
+\dot{\mathbf{p}} &= \mathbf{v}, \\
+\dot{\mathbf{v}} &= \mathbf{a}.
+\end{aligned}
+++++
+
+회전 부분은 <<ch-02>>에서 다룬 회전 행렬 운동학 식처럼 회전 행렬로 표현할 수도 있고, 쿼터니언 운동학 식처럼 쿼터니언으로 표현할 수도 있습니다. 이 물리량들에 좌표계 하첨자를 붙여 표기하면 latexmath:[\mathbf{R}_{wb}]와 latexmath:[\mathbf{p}_{wb}]가 됩니다. latexmath:[\mathbf{p}_{wb}]는 월드 좌표계에서의 차량 위치에 해당하므로, 이를 미분하면 월드 좌표계에서의 차량 속도와 가속도인 latexmath:[\mathbf{v}_w]와 latexmath:[\mathbf{a}_w]를 얻게 됩니다. 이 표기법은 직관적이므로 이후 본문에서는 좌표계 관련 하첨자를 생략하겠습니다. 다른 문헌에서는 월드 좌표계 속도와 바디 좌표계 속도를 구분하기 위해 latexmath:[_w \mathbf{v}_{wb}] 같은 변수를 정의하기도 하지만, 이 책은 일관되게 월드 좌표계 기준 물리량을 사용하며 예외적인 경우에만 별도로 명시합니다.
+
+위 방정식은 우주 공간이나 가상 공간처럼 월드 좌표계가 고정되어 있다고 가정합니다. 지구 자전을 고려하지 않는다면 차량이 주행하는 지표면을 단순히 고정된 월드 좌표계로 볼 수 있습니다. 이 경우 IMU의 측정값인 latexmath:[\tilde{\boldsymbol{\omega}}]와 latexmath:[\tilde{\mathbf{a}}]는 바디 좌표계에서 표현된 차량 자체의 각속도와 가속도가 됩니다.footnote:[**상태 변수**와 **측정값**을 구분하는 표기법이 필요합니다. 둘은 같은 물리량을 가리킬 수 있지만, 상태 변수는 추정 가능하고 변하는 값인 반면 측정값은 계측기가 출력한 상수입니다. 이후 본문에서는 일반적으로 물결표(tilde)가 붙은 변수를 측정값으로, 물결표가 없는 변수를 상태 변수로 표기합니다.]
+
+[stem]
+++++
+\begin{aligned}
+\tilde{\mathbf{a}} &= \mathbf{R}^\top \mathbf{a}, \\
+\tilde{\boldsymbol{\omega}} &= \boldsymbol{\omega}.
+\end{aligned}
+++++
+
+여기서 하첨자를 붙여 쓴 latexmath:[\mathbf{R}^\top]는 월드 좌표계의 물리량을 바디 좌표계로 변환하는 latexmath:[\mathbf{R}_{bw}]를 의미합니다.
+
+하지만 실제 차량과 로봇은 지구 표면 위에서 동작하며 중력의 영향을 받으므로 시스템 방정식에 중력을 포함해야 합니다. 대부분의 IMU 시스템에서는 지구 자전으로 인한 교란은 무시할 수 있으므로,footnote:[일부 고정밀 시스템에서는 IMU로 지구 자전을 측정할 수 있지만, 차량이나 드론 같은 플랫폼에서는 보통 이러한 물리량을 무시합니다.] IMU 측정식을 다음과 같이 쓸 수 있습니다.
+
+[[eq-imu-ideal]]
+[stem]
+++++
+\begin{aligned}
+\tilde{\mathbf{a}} &= \mathbf{R}^\top (\mathbf{a} - \mathbf{g}), \\
+\tilde{\boldsymbol{\omega}} &= \boldsymbol{\omega}.
+\end{aligned}
+++++
+
+여기서 latexmath:[\mathbf{g}]는 지구 중력 가속도를 나타냅니다. 물론 무중력 환경에서 물체의 가속도를 측정한다면 중력 항은 나타나지 않습니다.
+
+latexmath:[\mathbf{g}]의 부호는 좌표계 정의에 따라 달라집니다. 이 책의 좌표계에서는 바디 좌표계와 월드 좌표계 모두 latexmath:[Z]축이 위쪽을 향하므로, latexmath:[\mathbf{g}]는 보통 latexmath:[(0, 0, -9.8)^\top]의 값을 가집니다. 그러나 일부 책에서는 latexmath:[Z]축이 지구 중심을 향하도록 정의하기도 하며, 이 경우 latexmath:[\mathbf{g}] 자체의 값이나 수식의 부호가 반대가 될 수 있습니다. 이 책의 좌표계 정의에 따르면 측정 방정식의 항은 반드시 latexmath:[\mathbf{a} - \mathbf{g}]가 되어야 합니다.
+
+이해를 돕기 위해 수평으로 놓인 IMU를 상상해 보겠습니다(<<fig-imu>>). 물체의 가속도는 실제로 작용하는 힘을 측정해 얻으므로, IMU가 정지해 있다면 반대 방향의 수직항력(지지력)을 받게 됩니다. 따라서 가속도계는 latexmath:[-\mathbf{g}] 방향의 중력을 측정합니다. 만약 IMU를 거꾸로 뒤집으면 latexmath:[\mathbf{R}^\top]가 바뀌어 양의 중력 latexmath:[\mathbf{g}]가 측정됩니다. 반대로 IMU가 자유 낙하 중이라면 센서 자체는 어떠한 외력도 감지하지 못하므로 latexmath:[\mathbf{a} - \mathbf{g} = \mathbf{0}]이 되며, 가속도계는 0을 출력합니다.
+
+[[fig-imu]]
+.IMU 측정 원리 개략도: 자유 낙하 중에는 IMU에 아무런 측정값이 검출되지 않으며, 수평으로 놓여 있을 때는 지지력을 통해 반대 방향의 중력을 측정합니다.
+image::ins-imu.png[IMU 측정 원리 개략도]
+
+앞의 <<eq-imu-ideal,이상적인 IMU 측정식>>은 **잡음의 영향이 없다**는 가정하에 작성된 것입니다. 시뮬레이션 시스템을 설계한다면 잡음 모델이 없는 식을 사용할 수 있지만, 실제 IMU 측정값에는 보통 잡음이 포함되므로 잡음의 영향을 고려해야 합니다.
+
+==== IMU 측정에 대한 설명
+
+여기서는 공학 실무에서 많은 학생들이 혼란을 겪는 부분인 앞선 IMU 측정 방정식에 대해 몇 가지 보충 설명을 드리겠습니다.
+
+이론적으로 뉴턴의 제2법칙에 따르면 물체에 작용하는 힘은 가속도에 정비례하며 비례 상수는 물체의 질량입니다. 외력을 받지 않는 우주 공간이나 자유 낙하 상태의 물체에서는 실제로 이 관계가 그대로 성립합니다. 스프링으로 힘을 측정하는 IMU를 떠올려 볼 수 있습니다. 우주 공간이나 자유 낙하 상태에서는 스프링이 이완된 상태에 놓여 어떤 힘도 감지되지 않습니다. 그러나 우리가 주로 다루는 대상은 지표면 위를 달리는 차량과 로봇 같은 실제 이동체입니다. 이러한 물체는 지구 중력으로 인해 자연스럽게 외력 latexmath:[\mathbf{g}]를 받습니다. 물체가 지표면에 정지해 있으면 알짜힘은 0이지만 IMU는 여전히 반대 방향의 지지력을 자연스럽게 감지합니다. 이때 물체는 가속하지 않고 있는데도 IMU는 반대 방향의 중력을 읽어 들이게 됩니다. 바로 이 때문에 측정 방정식에 latexmath:[-\mathbf{g}] 항이 들어갑니다. 우주 공간의 IMU라면 측정 방정식에서 이 중력 항을 제거해야 하며, 특정 지역의 중력이 다른 곳과 다르다면 latexmath:[\mathbf{g}] 값을 그에 맞게 조정해야 합니다. 반대로 일부 문헌에서는 측정 방정식에 중력을 포함하지 않거나 실제 IMU 장치가 데이터를 출력할 때 중력을 미리 제거해 주기도 하므로, 독자 여러분께서는 이러한 경우를 주의 깊게 살피셔야 합니다.
+
+또한 IMU가 차량의 중심에 설치되어 있지 않으면 차량이 회전하고 이동할 때 회전으로 인한 원심력, 코리올리 힘, 각가속도 성분 역시 가속도계 측정값에 반영됩니다. 일부 차량에서는 서스펜션 시스템이나 움직이는 부품(브러시, 롤러, 로봇 팔 등)으로 인한 각종 기계적 진동도 IMU 측정값에 영향을 미칩니다. 따라서 완전한 방정식에는 이러한 항들이 모두 포함되어야 합니다. 하지만 이 모든 미소 항을 이후 상태 추정 방정식에 넣으면 수식이 지나치게 길어져 학습에 도움이 되지 않습니다. 실무에서도 이 값들은 크기가 작으며, IMU를 가급적 차량 중심 가까이에 설치함으로써 IMU와 차량 좌표계 사이의 오정렬 문제를 피할 수 있습니다. 이러한 이유로 이후 논의에서도 이 단순화된 IMU 측정 모델을 계속 사용하겠습니다.
+
+[[sec-imu-noise]]
+==== IMU 측정 방정식의 잡음 모델
+
+대부분의 시스템에서는 IMU 잡음이 **측정 잡음(measurement noise)**과 **바이어스(bias)**라는 두 부분으로 구성된다고 봅니다. 왜 이렇게 나눌까요? 여러 가지 이유로 차량이 정지해 있을 때도 IMU의 각속도 및 가속도 출력은 평균이 latexmath:[\mathbf{0}]인 백색 잡음이 아니라 일정한 **오프셋(offset)**을 갖기 때문입니다. 이 오프셋은 IMU 내부의 전자기계적 측정 소자에서 비롯되며, 어떤 IMU는 오프셋이 작고 어떤 IMU는 클 수 있습니다. 게다가 이 오프셋은 온도 같은 요인의 영향을 받아 시간에 따라 변합니다. 수학적으로는 이를 모델링하여 **바이어스**를 시간에 따라 무작위로 변하는 시스템 상태 변수로 취급합니다. 다만 이것이 **시스템의 물리적 본질**이 아니라 하나의 **수학적 모델**이라는 점을 분명히 이해해야 합니다. 실제로 바이어스와 온도 사이에 물리적 관계가 존재한다 하더라도, 우리는 IMU의 기계적·물리적 특성으로부터 바이어스의 변화 관계를 유도하거나 온도와의 관계를 물리적으로 기술하지 않습니다. 그저 수학적 모델을 그렇게 **가정**한 뒤 실제 IMU 장치의 출력값과 크게 어긋나지 않는지 확인하는 것입니다.footnote:[따라서 독자 여러분께서는 IMU 내부에 '바이어스'라는 물리적으로 측정 가능한 양이 객관적으로 존재하고, 그 값이 측정값에 그대로 더해져 있다고 생각하지 않으셔야 합니다.] 대부분의 시스템에서는 이 정도의 모델링으로 충분합니다. 만약 충분하지 않다면 바이어스의 변화를 더 정확히 묘사하기 위해 다양한 보상 파라미터를 추가로 도입할 수 있습니다.
+
+자이로스코프와 가속도계의 측정 잡음을 각각 latexmath:[\boldsymbol{\eta}_g, \boldsymbol{\eta}_a]로, 바이어스를 각각 latexmath:[\mathbf{b}_g, \mathbf{b}_a]로 표기하겠습니다(하첨자 latexmath:[g]는 자이로스코프, latexmath:[a]는 가속도계를 뜻합니다). 이 파라미터들은 측정 방정식에 다음과 같이 반영됩니다.
+
+[[eq-imu-measurement]]
+[stem]
+++++
+\begin{aligned}
+\tilde{\mathbf{a}} &= \mathbf{R}^\top (\mathbf{a} - \mathbf{g}) + \mathbf{b}_a + \boldsymbol{\eta}_a, \\
+\tilde{\boldsymbol{\omega}} &= \boldsymbol{\omega} + \mathbf{b}_g + \boldsymbol{\eta}_g.
+\end{aligned}
+++++
+
+연속 시간에서 우리는 IMU 측정 잡음을 공분산이 각각 latexmath:[\mathrm{Cov}(\boldsymbol{\eta}_g)], latexmath:[\mathrm{Cov}(\boldsymbol{\eta}_a)]인 영평균 백색 가우시안 과정(zero-mean white Gaussian process)으로 간주합니다.footnote:[가우시안 과정의 기본 개념에 대해서는 <<Barfoot2016>>의 2.3절을 참고하시기 바랍니다.] 또한 바이어스는 브라운 운동(Brownian motion) 또는 랜덤 워크(random walk)라고도 불리는 위너 과정(Wiener process)으로 취급합니다. 이들은 모두 널리 쓰이는 고전적인 확률 과정입니다.
+
+공분산이 latexmath:[\boldsymbol{\Sigma}]인 영평균 백색 가우시안 과정 확률 변수 latexmath:[\mathbf{w}(t)]는 다음과 같이 표현됩니다.
+
+[stem]
+++++
+\mathbf{w}(t) \sim \mathcal{GP}(\mathbf{0}, \boldsymbol{\Sigma} \delta (t-t')),
+++++
+
+여기서 latexmath:[\boldsymbol{\Sigma}]는 **에너지 스펙트럼 밀도 행렬(energy spectral density matrix)**이며, latexmath:[\delta]는 디랙 델타 함수(Dirac delta function)입니다. 디랙 델타 함수가 포함되어 있기 때문에 연속 시간 가우시안 과정으로부터 이산 시간 샘플링 이후의 IMU 측정 잡음을 손쉽게 유도할 수 있습니다. 자세한 유도는 <<Crassidis2006>>의 부록을 참고하시고, 이 장에서도 뒤이은 이산 시간 모델 절에서 함께 살펴보겠습니다.
+
+한편 바이어스 latexmath:[\mathbf{b}]의 전형적인 랜덤 워크 과정은 다음과 같이 모델링됩니다.
+
+[stem]
+++++
+\dot{\mathbf{b}}(t) = \boldsymbol{\eta}_b (t),
+++++
+
+여기서 latexmath:[\boldsymbol{\eta}_b (t)] 역시 가우시안 과정입니다. 따라서 latexmath:[\mathbf{b}_a]와 latexmath:[\mathbf{b}_g]의 랜덤 워크는 다음과 같이 모델링할 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{b}}_a (t) &= \boldsymbol{\eta}_{ba}(t) \sim \mathcal{GP}(\mathbf{0}, \mathrm{Cov}(\boldsymbol{b}_a) \delta (t-t')), \\
+\dot{\mathbf{b}}_g (t) &= \boldsymbol{\eta}_{bg}(t) \sim \mathcal{GP}(\mathbf{0}, \mathrm{Cov}(\boldsymbol{b}_g) \delta (t-t')).
+\end{aligned}
+++++
+
+확률 과정이 익숙하지 않은 분들을 위해 직관적인 설명도 덧붙이겠습니다. 가우시안 과정의 공분산은 시간이 흐름에 따라 커지므로, 샘플링 간격이 길어질수록 IMU 측정값 자체의 정확도는 떨어집니다. 따라서 샘플링 주파수가 높은 IMU일수록 더 높은 정밀도를 보이는 경향이 있습니다. 한편 바이어스 부분은 브라운 운동으로 기술되어 랜덤 워크 거동을 보입니다. 실제로는 IMU 바이어스가 어떤 초기값에서 출발해 그 주변을 불규칙하게 떠돌아다닌다고 생각하면 됩니다. 이 움직임의 크기가 클수록 바이어스가 불안정하다는 뜻이므로, 품질이 좋은 IMU일수록 바이어스가 큰 편차 없이 초기값 근처에 머물러야 합니다.
+
+**랜덤 워크**는 본질적으로 미분값이 가우시안 과정인 확률 과정입니다. IMU의 측정 대상은 각속도와 가속도이므로 바이어스 부분이 랜덤 워크로 나타납니다. 하지만 더 높은 수준의 시스템 관점에서 보면 각속도는 각도의 미분이고 가속도는 속도의 미분입니다. 따라서 IMU의 측정 잡음 역시 **각도 랜덤 워크(angular random walk)**와 **속도 랜덤 워크(velocity random walk)**로 해석할 수 있습니다. 그러므로 '랜덤 워크'라는 용어를 접할 때는 바이어스 부분에만 국한해 떠올리기보다 문제를 좀 더 전체적인 관점에서 바라보는 것이 중요합니다.
+
+여기서 언급한 가우시안 과정과 브라운 운동 과정은 어디까지나 IMU 측정 데이터의 **수학적 모델**이라는 점을 기억하십시오. 수학적 모델이 실제 세계와 정확히 일치할 필요는 없습니다. 때로 수학적 모델은 이후 알고리즘 계산을 용이하게 하기 위한 현실의 **단순화**입니다. 이 개념을 잘 이해해야 합니다. 나중에 많은 시스템에서 선형 근사를 수행하고 1차 항만 남기는 것 역시 이러한 **단순화** 사고방식에 기반합니다. 실제 IMU의 측정 잡음과 바이어스는 차량 진동, 온도, IMU 자체에 작용하는 힘, 캘리브레이션, 설치 오차 등 수많은 요인의 영향을 받습니다. 이를 두 개의 확률 과정으로 모델링하는 것은 완벽하고 정밀한 물리적 모델링이라기보다 상태 추정 알고리즘 계산의 편의를 위한 것입니다. 이러한 **선(先) 단순화, 후(後) 보상(simplify-then-compensate)** 접근법은 실무에서 매우 널리 쓰입니다.
+
+==== IMU의 이산 시간 잡음 모델
+
+연속 시간에서의 IMU 잡음 방정식은 비교적 복잡하지만, 이산 시간에서는 크게 단순화됩니다. 실제로 IMU는 일정한 시간 간격으로 이동체의 관성을 샘플링하므로 우리가 얻는 데이터는 항상 이산적입니다. 이산 시간 모델의 전체 유도는 번거로우므로 관심 있는 독자께서는 <<Crassidis2006>>을 참고하시고, 여기서는 결론만 제시하겠습니다. IMU 센서가 고정 주파수로 샘플링하고 그 간격을 latexmath:[\Delta t]라 할 때, 자이로스코프와 가속도계의 이산 측정 잡음은 다음과 같이 단순화할 수 있습니다.footnote:[<<Crassidis2006>>의 일부 미소 항을 생략한 결과입니다.]
+
+[stem]
+++++
+\begin{aligned}
+\boldsymbol{\eta}_{g}(k) &\sim \mathcal{N}\left(0, \frac{1}{\Delta t} \mathrm{Cov}(\boldsymbol{\eta}_g)\right), \\
+\boldsymbol{\eta}_{a}(k) &\sim \mathcal{N}\left(0, \frac{1}{\Delta t} \mathrm{Cov}(\boldsymbol{\eta}_a)\right).
+\end{aligned}
+++++
+
+바이어스 부분은 다음과 같이 쓸 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{b}_g(k+1) - \mathbf{b}_g(k) &\sim \mathcal{N}(\mathbf{0}, \Delta t \, \mathrm{Cov}(\mathbf{b}_g)), \\
+\mathbf{b}_a(k+1) - \mathbf{b}_a(k) &\sim \mathcal{N}(\mathbf{0}, \Delta t \, \mathrm{Cov}(\mathbf{b}_a)).
+\end{aligned}
+++++
+
+따라서 우리가 주로 다루는 이산 시간 시스템에서는 두 잡음 모두 매우 쉽게 처리할 수 있습니다. 실제 많은 시스템 구현에서는 IMU 측정 잡음과 바이어스 랜덤 워크를 **공분산 행렬** 전체로 표현조차 하지 않고, 축 간 상관관계를 무시한 채 단순히 **대각 행렬**로 표현합니다. 프로그래밍할 때는 보통 latexmath:[\sigma_g, \sigma_a]로 IMU 잡음의 **표준편차**를, latexmath:[\sigma_{bg}, \sigma_{ba}]로 바이어스 드리프트의 **표준편차**를 나타냅니다. 이 경우 이산 시간에서의 잡음 표준편차는 다음과 같이 작성합니다.
+
+[[eq-imu-noise-relationship]]
+[stem]
+++++
+\begin{aligned}
+\sigma_{g}(k) &= \frac{1}{\sqrt{\Delta t}} \sigma_g, \quad \sigma_{a}(k) = \frac{1}{\sqrt{\Delta t}} \sigma_a, \\
+\sigma_{bg}(k) &= \sqrt{\Delta t} \sigma_{bg}, \quad \sigma_{ba}(k) = \sqrt{\Delta t} \sigma_{ba}.
+\end{aligned}
+++++
+
+뒤에서 필터와 사전 적분(pre-integration)을 논의할 때도 IMU 잡음 조건을 설정하기 위해 이 기호들을 사용하겠습니다. 물리적으로 이산 시간의 잡음은 측정 물리량에 직접 더해지므로 물리 단위를 쉽게 파악할 수 있습니다. 이산 시간의 바이어스 역시 측정 물리량에 직접 더해지므로 동일한 단위를 공유합니다(<<Woodman2007>>).
+
+[stem]
+++++
+\sigma_g (k) \rightarrow \frac{\mathrm{rad}}{\mathrm{s}}, \quad \sigma_a(k) \rightarrow \frac{\mathrm{m}}{\mathrm{s}^2}, \quad \sigma_{bg}(k) \rightarrow \frac{\mathrm{rad}}{\mathrm{s}}, \quad \sigma_{ba}(k) \rightarrow \frac{\mathrm{m}}{\mathrm{s}^2}.
+++++
+
+연속 시간의 표준편차는 시간의 제곱근을 곱하거나 나누어야 이산 시간 표준편차가 되므로 물리 단위는 다음과 같습니다.
+
+[stem]
+++++
+\sigma_g \rightarrow \frac{\mathrm{rad}}{\sqrt{\mathrm{s}}}, \quad \sigma_a \rightarrow \frac{\mathrm{m}}{\mathrm{s} \sqrt{\mathrm{s}}}, \quad \sigma_{bg} \rightarrow \frac{\mathrm{rad}}{\mathrm{s} \sqrt{\mathrm{s}}}, \quad \sigma_{ba} \rightarrow \frac{\mathrm{m}}{\mathrm{s}^2 \sqrt{\mathrm{s}}}.
+++++
+
+물론 라디안을 도로, 초를 분이나 시간으로 바꾸는 등 동종 단위 간 변환이 가능합니다. 일부 문헌에서는 latexmath:[\frac{1}{\Delta t}] 단위를 latexmath:[\mathrm{Hz}]로 표기하기도 하므로, 위 변수들의 물리 단위는 다음과 같이 표현할 수도 있습니다.
+
+[stem]
+++++
+\sigma_g \rightarrow \frac{\mathrm{rad}}{\mathrm{s} \sqrt{\mathrm{Hz}}}, \quad \sigma_a \rightarrow \frac{\mathrm{m}}{\mathrm{s}^2 \sqrt{\mathrm{Hz}}}, \quad \sigma_{bg} \rightarrow \frac{\mathrm{rad}}{\mathrm{s}^2 \sqrt{\mathrm{Hz}}}, \quad \sigma_{ba} \rightarrow \frac{\mathrm{m}}{\mathrm{s}^3 \sqrt{\mathrm{Hz}}}.
+++++
+
+==== 실제 환경의 IMU
+
+[[fig-real-imus]]
+.실제 시판 중인 다양한 IMU 제품
+image::ins-real-imu.png[실제 다양한 IMU 제품]
+
+[[fig-imu-datasheet]]
+.실제 IMU의 데이터시트
+image::ins-imu-datasheet.png[실제 IMU 데이터시트]
+
+<<fig-real-imus>>은 전형적인 IMU 제품들의 예시입니다. 독자 여러분은 시장에서 단독형 IMU 센서와 통합형 제품을 포함해 다양한 IMU 관련 제품을 직접 구매할 수 있습니다. IMU가 소형화되면서 많은 제품이 공장 출하 단계부터 IMU를 내장하고 있습니다. 가장 대표적인 예가 저가형 MEMS IMU를 흔히 내장한 일상 속 스마트폰입니다. 로보틱스 분야에서도 라이다, 카메라 같은 주요 센서에 기성 IMU가 내장되는 추세가 확산되고 있습니다. 이 책이 집필되는 시점에 이미 많은 솔리드 스테이트 라이다(예: DJI Livox 시리즈, Ouster OS2)와 단안·스테레오 카메라(예: Zed 2, MYNT Eye S)가 관성 항법 데이터 소스로 내장 IMU를 제공하고 있습니다.
+
+IMU 제품은 일반적으로 제조 시점의 데이터 정확도, 안정성 및 기타 지표를 설명하는 데이터시트를 제공합니다. 이 지표들은 상태 추정 알고리즘의 가중치를 조정할 때 참고 기준으로 삼을 수 있습니다. <<fig-imu-datasheet>>는 대표적인 IMU(ADIS 16488)의 파라미터 사양을 보여 줍니다. 여기서 이후 알고리즘과 가장 밀접한 주요 파라미터는 다음 두 가지입니다.
+
+. **측정 잡음(Measurement noise)**: 전체 운동 모델에서 **각도 랜덤 워크**와 **속도 랜덤 워크**로 취급되며, **연속 시간** 잡음 모델의 latexmath:[\sigma_g]와 latexmath:[\sigma_a]에 해당합니다. 간단히 **자이로스코프 백색 잡음** 및 **가속도계 백색 잡음**이라고 부르기도 합니다. 이 IMU의 사양을 보면 각각 latexmath:[0.66^\circ/\sqrt{\text{hour}}]와 latexmath:[0.11\,\mathrm{m/s}/\sqrt{\text{hour}}]입니다. 이를 직관적으로 해석하면, 바이어스를 정확히 알아냈다는 가정하에 이 IMU를 적분했을 때 시간당 적분 오차의 표준편차가 각각 latexmath:[0.66^\circ]와 latexmath:[0.11\,\mathrm{m/s}]가 된다는 뜻입니다.
+. **바이어스 불안정성(Bias instability)**: 잡음 모델의 latexmath:[\sigma_{bg}]와 latexmath:[\sigma_{ba}]에 해당합니다. 다만 이 값은 데이터시트와 일대일로 대응되지 않는 경우가 많고 실무에서 직접 측정하기도 어렵습니다. 대신 데이터시트에는 **바이어스 반복성(bias repeatability)**과 **동작 중 바이어스 안정성(in-run bias stability)**이 제시되는 경우가 많습니다. IMU 전원을 처음 켰을 때 정지 상태에서 바이어스를 추정할 수 있는데, 매번 전원을 켤 때마다 바이어스가 달라지는 정도를 바이어스 반복성이라 합니다. 반면 다른 객관적 조건이 동일하게 유지될 때 이 초기 부팅 바이어스 역시 동작 중 어느 정도 변하게 되며, 그 변화의 크기를 **동작 중 바이어스 안정성**으로 기술합니다. 이 데이터시트에서는 latexmath:[14.5^\circ/\text{hour}]입니다. 이상적인 조건에서는 IMU의 바이어스가 초기 바이어스 근처의 이 범위 안에 머문다고 직관적으로 생각할 수 있습니다. 그러나 현실에서는 IMU가 항온 조건에서 작동하지 않는 경우가 많아 바이어스 변화를 실시간으로 추정해야 합니다. 전반적으로는 이 사양을 참고해 바이어스 불안정성의 크기 수준을 설정할 수 있습니다.footnote:[두 값의 상세한 정의는 'GJB 585A-1998 관성 기술 용어'를 참고하시기 바랍니다.]
+
+=== IMU를 이용한 궤적 추정
+
+앞에서는 운동 시스템에서 각속도와 가속도가 어떻게 측정되는지 살펴보았습니다. 이는 시뮬레이션 관점이거나 이미 알려진 시스템에 대한 기술이었습니다. 즉, 물체가 어떤 움직임을 한다고 먼저 가정한 뒤 그 움직임에서 어떤 IMU 측정값이 생성되는지를 따진 것입니다. 그러나 현실은 정반대입니다. 우리는 IMU 센서의 측정값만 읽을 수 있으며, 시스템의 속도와 가속도 정보를 직접 얻는 대신 IMU 및 다른 센서의 측정값을 토대로 시스템의 움직임을 추론해야 합니다.
+
+센서가 여러 개 있을 때는 다양한 센서 데이터를 결합해 융합 측위 또는 SLAM을 수행하며, 이것이 바로 이 책의 핵심 주제입니다. 뒤에서는 IMU를 RTK, 라이다 등 다른 시스템과 융합하는 방법을 다루겠습니다. 이 절에서는 먼저 IMU 데이터만 주어졌을 때 시스템의 운동 상태를 어떻게 추론하는지 살펴봅니다. 이 방식 자체가 수학적으로는 성립하지만, IMU만 사용하는 시스템은 측정값을 이중 적분해야 하므로 측정 오차와 바이어스로 인해 상태 변수가 빠르게 드리프트한다는 사실을 확인하게 될 것입니다.
+
+==== IMU 데이터를 이용한 단기 궤적 추정
+
+앞의 <<sec-imu-kinematic>>에서 IMU 시스템의 운동학 모델을, <<eq-imu-measurement,측정 모델 식>>에서 IMU 측정 모델을 소개했습니다. 따라서 측정 모델을 운동학 방정식에 직접 대입하고 측정 잡음의 영향을 무시하면 연속 시간에서의 적분 모델을 얻을 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{R}} &= \mathbf{R} (\tilde{\boldsymbol{\omega}} - \mathbf{b}_g )^\wedge, \quad \text{or} \quad \dot{\mathbf{q}} = \mathbf{q} \left[0, \frac{1}{2} \left( \tilde{\boldsymbol{\omega}} - \mathbf{b}_g\right) \right], \\
+\dot{\mathbf{p}} &= \mathbf{v}, \\
+\dot{\mathbf{v}} &= \mathbf{R} (\tilde{\mathbf{a}} - \mathbf{b}_a) + \mathbf{g}.
+\end{aligned}
+++++
+
+latexmath:[\mathbf{p}, \mathbf{v}, \mathbf{q}]를 묶어 PVQ 상태라고 부르기도 합니다. 이 방정식을 시각 latexmath:[t]에서 latexmath:[t+\Delta t]까지 적분하면 다음 시점의 상태를 유도할 수 있습니다.
+
+[[eq-imu-discrete-prop]]
+[stem]
+++++
+\begin{aligned}
+\mathbf{R}(t+\Delta t) &= \mathbf{R}(t) \mathrm{Exp} \left( (\tilde{\boldsymbol{\omega}}-\mathbf{b}_g) \Delta t \right), \quad \text{or} \quad \mathbf{q}(t+\Delta t) = \mathbf{q}(t) \left[ 1, \frac{1}{2} \left( \tilde{\boldsymbol{\omega}} - \mathbf{b}_g\right) \Delta t\right], \\
+\mathbf{p}(t+\Delta t) &= \mathbf{p}(t) + \mathbf{v} \Delta t + \frac{1}{2} \left(\mathbf{R}(t)(\tilde{\mathbf{a}}-\mathbf{b}_a) \right) \Delta t^2 + \frac{1}{2} \mathbf{g} \Delta t^2, \\
+\mathbf{v}(t+\Delta t) &= \mathbf{v}(t) + \mathbf{R}(t) (\tilde{\mathbf{a}} - \mathbf{b}_a) \Delta t + \mathbf{g} \Delta t.
+\end{aligned}
+++++
+
+이 식을 사용하면 어느 한 시점의 상태와 다음 시점의 IMU 데이터를 이용해 다음 시점의 상태를 추론할 수 있습니다. 이 접근을 일반적으로 **전파(propagation)**라고 합니다. 수치 적분 관점에서 보면 이는 오일러 방법(Euler method)에 해당합니다(<<fig-integ-method>>).
+
+[[fig-integ-method]]
+.다양한 적분 방법의 개략도. 왼쪽부터 시점(start-point) 적분, 중점(mid-point) 적분, 사다리꼴(trapezoidal) 적분, 참 적분입니다.
+image::ins-integ-method.png[다양한 적분 방법의 개략도]
+
+수치 적분 기법은 다양하지만 오일러 방법이 가장 단순합니다. 물체의 회전과 이동 자체는 연속적이지만 IMU는 고정된 시간 간격으로 샘플링합니다. 샘플링 간격 latexmath:[\Delta t] 동안의 각속도와 가속도를 다루는 방식에는 여러 가지가 있습니다. 오일러 방법은 가장 단순한 접근으로, 시각 latexmath:[t]에서 latexmath:[t+\Delta t]까지 물체의 각속도가 온전히 latexmath:[\boldsymbol{\omega}(t)]이고 가속도가 latexmath:[\mathbf{a}(t)]라고 가정합니다. 이는 수치 적분에서 구간의 시작점 함숫값을 직사각형 높이로 사용하는 것과 같습니다. 중점법, 사다리꼴 법칙, 그리고 더 높은 차수의 보간법(대표적으로 룽게-쿠타 방법, <<Liu2020>>)도 사용할 수 있습니다. 실제로 이 방법들은 크게 복잡하지 않으며, 위 식의 측정값 latexmath:[\tilde{\boldsymbol{\omega}}, \tilde{\mathbf{a}}]를 보간된 값으로 바꾸어 재귀 계산을 수행하기만 하면 됩니다. 이론상 중점법과 사다리꼴법은 가장 단순한 오일러 적분보다 정확해야 하며, 보간법은 추가 계산 비용을 유발합니다. 정확도 향상이 추가 연산량을 정당화할지는 구체적인 응용 분야에 따라 결정됩니다.
+
+위 방정식은 시각 latexmath:[i]에서 시각 latexmath:[j]까지처럼 더 길게 누적할 수도 있습니다. 그 사이의 IMU 측정값들을 모두 누적하기만 하면 됩니다.footnote:[원문의 위치 누적식에는 첫 항이 latexmath:[\mathbf{p}_k]로 표기되어 있으나, 적분 시작 시점의 위치인 latexmath:[\mathbf{p}_i]를 의미하므로 바로잡았습니다.]
+
+[[eq-imu-dead-reckoning]]
+[stem]
+++++
+\begin{aligned}
+\mathbf{R}_j &= \mathbf{R}_i \prod_{k=i}^{j-1} \mathrm{Exp} \left(\left(\tilde{\boldsymbol{\omega}}_k - \mathbf{b}_{g,k}\right) \Delta t\right) \quad \text{or} \quad \mathbf{q}_j = \mathbf{q}_i \prod_{k=i}^{j-1} \left[1, \frac{1}{2} \left(\tilde{\boldsymbol{\omega}}_k - \mathbf{b}_{g,k}\right) \Delta t \right], \\
+\mathbf{p}_j &= \mathbf{p}_i + \sum_{k=i}^{j-1} \left[\mathbf{v}_k \Delta t + \frac{1}{2} \mathbf{g} \Delta t^2\right] + \frac{1}{2} \sum_{k=i}^{j-1} \mathbf{R}_k \left(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,k} \right) \Delta t^2, \\
+\mathbf{v}_j &= \mathbf{v}_i + \sum_{k=i}^{j-1} \left[ \mathbf{R}_k \left(\tilde{\mathbf{a}}_k - \mathbf{b}_{a,k} \right) \Delta t + \mathbf{g} \Delta t \right].
+\end{aligned}
+++++
+
+아직 잡음의 영향은 고려하지 않았다는 점에 유의하십시오. <<ch-04>>에서 측정 잡음과 바이어스 잡음이 IMU 적분에 미치는 영향을 더 깊이 살펴보겠습니다. 여기서는 재귀적인 형태에만 집중합니다. 위 식이 본질적으로 **증분(incremental)** 형태임을 확인해 보시기 바랍니다. 각 latexmath:[\mathbf{R}_k, \mathbf{v}_k]는 다음 시점 계산의 출발값으로 곧바로 활용됩니다. 따라서 코드 구현 시에는 모든 데이터가 도착할 때까지 기다렸다가 수식대로 한꺼번에 누적할 필요 없이, IMU 프레임이 들어올 때마다 이전 프레임의 결과를 이용해 다음 프레임을 재귀적으로 계산하면 됩니다. 회전 표현에 있어 쿼터니언과 회전 행렬 사이에 본질적인 차이는 없지만, 회전 행렬 표현이 수학적으로 더 간결하고 잦은 정규화가 필요하지 않습니다. 이 장에서는 독자가 비교할 수 있도록 두 표기법을 모두 유지하겠지만, 이후 장에서는 주로 회전 행렬 표현을 사용하겠습니다.
+
+==== IMU 재귀 적분 코드 실험
+
+이제 IMU 데이터로 궤적을 전파하는 방법을 보여 주는 실험을 진행해 보겠습니다. 외부 관측이 없다면 <<eq-imu-dead-reckoning,누적 적분 식>>만 사용해 이중 적분을 수행하여 이동체의 위치와 자세를 얻어야 합니다. 이러한 적분은 보통 빠르게 발산하므로 IMU 단독으로 추측 항법(dead reckoning)을 수행하기에는 부적합합니다. 이번 실험으로 이를 직접 확인해 보겠습니다.
+
+[source,cpp]
+.ch3/imu_integration.h
+----
+class IMUIntegration {
+   public:
+    IMUIntegration(const Vec3d& gravity, const Vec3d& init_bg, const Vec3d& init_ba)
+        : gravity_(gravity), bg_(init_bg), ba_(init_ba) {}
+
+    // IMU 측정값 추가
+    void AddIMU(const IMU& imu) {
+        double dt = imu.timestamp_ - timestamp_;
+        if (dt > 0 && dt < 0.1) {
+            // IMU 시간 간격이 0과 0.1초 사이라고 가정
+            p_ = p_ + v_ * dt + 0.5 * gravity_ * dt * dt + 0.5 * (R_ * (imu.acce_ - ba_)) * dt * dt;
+            v_ = v_ + R_ * (imu.acce_ - ba_) * dt + gravity_ * dt;
+            R_ = R_ * Sophus::SO3d::exp((imu.gyro_ - bg_) * dt);
+        }
+
+        // 시간 갱신
+        timestamp_ = imu.timestamp_;
+    }
+
+    /// NavState 구성
+    NavStated GetNavState() const { return NavStated(timestamp_, R_, p_, v_, bg_, ba_); }
+
+    SO3 GetR() const { return R_; }
+    Vec3d GetV() const { return v_; }
+    Vec3d GetP() const { return p_; }
+
+   private:
+    // 누적량
+    SO3 R_;
+    Vec3d v_ = Vec3d::Zero();
+    Vec3d p_ = Vec3d::Zero();
+
+    double timestamp_ = 0.0;
+
+    // 외부에서 설정하는 바이어스
+    Vec3d bg_ = Vec3d::Zero();
+    Vec3d ba_ = Vec3d::Zero();
+
+    Vec3d gravity_ = Vec3d(0, 0, -9.8);  // 중력
+};
+----
+
+이 클래스는 IMU 데이터를 연속적으로 읽어 적분 결과를 제공하는 단순한 IMU 적분기를 구현합니다. ``data/ch3/`` 디렉터리에 센서 데이터를 미리 준비해 두었으며(이후 장에서도 함께 사용합니다), 원하는 궤적 구간을 골라 다음 프로그램을 실행하면 IMU 적분 결과를 관찰할 수 있습니다.
+
+[source,cpp]
+.ch3/run_imu_integration.cc
+----
+sad::TxtIO io(FLAGS_imu_txt_path);
+
+// 이 실험에서는 바이어스가 이미 알려져 있다고 가정
+Vec3d gravity(0, 0, -9.8);  // 중력 방향
+Vec3d init_bg(00.000224886, -7.61038e-05, -0.000742259);
+Vec3d init_ba(-0.165205, 0.0926887, 0.0058049);
+
+sad::IMUIntegration imu_integ(gravity, init_bg, init_ba);
+
+sad::ui::PangolinWindow ui;
+ui.Init();
+
+/// 결과 기록
+auto save_result = [](std::ofstream& fout, double timestamp, const Sophus::SO3d& R, const Vec3d& v,
+                      const Vec3d& p) {
+    auto save_vec3 = [](std::ofstream& fout, const Vec3d& v) { fout << v[0] << " " << v[1] << " " << v[2] << " "; };
+    auto save_quat = [](std::ofstream& fout, const Quatd& q) {
+        fout << q.w() << " " << q.x() << " " << q.y() << " " << q.z() << " ";
+    };
+
+    fout << std::setprecision(18) << timestamp << " " << std::setprecision(9);
+    save_vec3(fout, p);
+    save_quat(fout, R.unit_quaternion());
+    save_vec3(fout, v);
+    fout << std::endl;
+};
+
+std::ofstream fout("./data/ch3/state.txt");
+io.SetIMUProcessFunc([&imu_integ, &save_result, &fout, &ui](const sad::IMU& imu) {
+    imu_integ.AddIMU(imu);
+    save_result(fout, imu.timestamp_, imu_integ.GetR(), imu_integ.GetV(), imu_integ.GetP());
+    ui.UpdateNavState(imu_integ.GetNavState());
+    usleep(1e2);
+}).Go();
+
+ui.Quit();
+----
+
+이 프로그램은 적분 결과를 ``ch3/state.txt``에 저장합니다. 이 책에서는 유연한 함수 호출을 위해 C++ 람다 함수를 자주 사용합니다. 여기서 ``TxtIO``는 텍스트 파일에서 센서 데이터를 읽고 파싱한 뒤 미리 지정된 각 센서의 콜백 함수를 실행합니다. 장마다 센서 데이터를 처리하는 방식이 다르므로 콜백 부분을 람다 함수로 구현했습니다.
+
+이제 다음 명령으로 프로그램을 실행합니다.
+
+[source,bash]
+.터미널 입력
+----
+bin/run_imu_integration
+----
+
+실행하면 UI에 차량의 실시간 위치가 표시됩니다. 하지만 프로그램이 금방 발산하면서 차량이 화면 밖으로 사라지게 됩니다. 프로그램이 종료된 뒤 다음 플로팅 스크립트를 실행해 궤적을 시각화할 수 있습니다.
+
+[source,bash]
+.터미널 입력
+----
+python3 scripts/plot_ch3_state.py data/ch3/state.txt
+----
+
+[[fig-ch3-imu-integ-ui]]
+.UI에 표시된 IMU 적분 결과
+image::ins-ch3-imu-integ-ui.png[UI에 표시된 IMU 적분 결과]
+
+UI에서의 차량 움직임은 <<fig-ch3-imu-integ-ui>>에, 궤적 플롯 결과는 <<fig-ch3-imu-integ>>에 나타나 있습니다. 쿼터니언으로 표현된 자세는 전반적으로 비교적 안정적으로 유지되는 것을 볼 수 있습니다. 데이터 출처는 차량 탑재 IMU이므로 쿼터니언 자세의 latexmath:[q_y, q_z] 성분이 0 근처에 머무릅니다. 그러나 변위는 빠르게 발산합니다. 외부 관측이 없기 때문에 속도 상태가 곧 통제를 벗어나 차량의 실제 속도(시속 25 km 미만의 저속 차량)를 훨씬 초과하게 되고, 그 결과 위치 추정치가 극단적으로 큰 값으로 발산합니다. 다른 데이터셋으로 시도해 보아도 모두 빠르게 발산하는 모습을 볼 수 있을 것입니다.
+
+[[fig-ch3-imu-integ]]
+.IMU 적분 결과
+image::ins-ch3-imu-integ.png[IMU 적분 결과]
+
+뒤에서는 더 정확한 상태 추정치를 얻기 위해 IMU 데이터를 다른 센서 데이터와 융합하는 방법을 다루겠습니다. 전통적인 항법에서는 IMU를 위성 항법과 결합하는 것이 주된 융합 방식이며, 이를 GINS(GNSS-INS) 시스템이라고 부릅니다.
+
+=== 위성 항법
+
+위성 항법(Global Navigation Satellite System, GNSS)은 실외 차량의 또 다른 핵심 측위 정보원입니다. 위성 항법의 내부 원리는 매우 복잡하지만 그 출력은 놀라울 정도로 단순합니다. 물론 실제 시스템을 밑바닥 원리까지 파고들면 금방 공학적 세부 사항에 파묻히게 됩니다. 마이크로컨트롤러처럼 겉보기에 단순한 시스템조차 회로 수준에서 설명하면 엄청나게 복잡해 보이기 마련입니다. 따라서 이 책에서는 로켓이나 위성 발사부터 GNSS를 설명하지 않고, 좀 더 실용적인 질문에서 출발하겠습니다. "위성 항법은 자율주행 차량에 어떤 정보를 제공할 수 있을까요?"
+
+이 질문에 대한 답은 명쾌합니다. 정상적으로 동작할 때 위성 항법은 차량의 위치, 자세, 속도 등 차량에 필요한 모든 측위 정보를 제공할 수 있습니다. 그렇다면 독자 여러분께서는 "위성 측위만으로 자율주행을 구현할 수 있을까?"라는 의문을 가지실 수 있습니다. 이에 답하려면 다음 몇 가지 요소를 따져 보아야 합니다.
+
+. GNSS의 측위 정확도가 요구 사항을 충족하는가?
+. GNSS의 측위 주파수가 하위 응용 모듈에 충분한가?
+. GNSS 측위의 신뢰성은 어느 정도인가? 모든 기상 조건과 장소에서 사용할 수 있는가?
+
+현실적으로 GNSS에는 여러 하위 유형이 존재하므로 이 질문들에 대한 일률적인 답은 없습니다. 어떤 GNSS 방식은 높은 정확도를 제공하지만 물체가 일정 시간(보통 10분 이상) 정지해 있어야 합니다. 다른 방식은 더 나은 동적 측위를 제공하지만 하나 이상의 기준국(base station)을 사전에 설치해야 합니다. 그리고 거의 모든 GNSS 시스템은 '날씨에 좌우되는' 한계에 부딪힙니다. 즉, 환경, 구조물, 장애물, 심지어 그날의 날씨까지도 안정성에 영향을 줍니다. 이 때문에 자율주행 산업에서 위성 항법은 정확도는 충분한 편이지만 신뢰성을 제어하기 어려운 기술로 여겨지곤 합니다.
+
+==== GNSS의 분류와 제공업체
+
+넓게 말해 GNSS 시스템은 지구 궤도를 도는 위성까지의 거리를 주로 비행 시간(time-of-flight) 계산을 통해 측정하여 위치를 결정합니다. 위성 신호는 송신 시점의 타임스탬프를 실어 보내며, GNSS 수신기는 신호의 도착 시각을 기록합니다. 이 타임스탬프를 비교하면 각 위성까지의 거리를 추정할 수 있습니다. GNSS 시스템과 측위 방식 간의 주된 차이는 바로 이 시간 오차를 어떻게 줄이느냐에 있습니다. 이런 관점에서 GNSS는 본질적으로 고정밀 시각 계측 시스템으로 볼 수 있습니다.
+
+[[fig-rtk-receivers]]
+.다양한 GNSS/RTK 수신기
+image::ins-rtk-receivers.png[다양한 GNSS/RTK 수신기]
+
+현재 전 세계에서 수신 가능한 위성 신호는 주로 다음 네 가지 시스템에서 송출됩니다.
+
+. GPS(Global Positioning System, 미국)
+. BDS(Beidou Navigation Satellite System, 중국)
+. GLONASS(러시아)
+. GALILEO(유럽 연합)
+
+각 시스템은 우주에 20~30기의 위성을 배치하고 있습니다. 이 위성들을 직접 이용해 측위하는 시스템을 일반적으로 단독 GNSS(standalone GNSS)라고 부릅니다.footnote:[GNSS 시스템은 계속 발전하고 있습니다. 역사적인 이유로 과거에는 'GPS'라는 용어가 흔히 쓰였지만, 현재 대부분의 문헌은 GPS와 GNSS를 구분하여 사용합니다.] 대부분의 지상용 GNSS 수신기는 여러 위성 시스템의 신호에 접근할 수 있어 단일 소스를 선택하거나 여러 소스를 조합해 사용합니다. 단독 GNSS는 보통 수 미터 수준의 측위 정확도를 제공하며, 대부분의 모바일 기기가 내비게이션에 단독 GNSS를 사용합니다(<<fig-rtk-receivers>>).
+
+위성 측위의 최종 정확도는 위성의 전자기파 신호부터 전송 지연, 수신기 시계 오차에 이르기까지 다양한 요인의 영향을 받습니다. 이러한 오차를 줄이기 위해 PPP(Precise Point Positioning, 정밀 단독 측위)나 RTK(Real-Time Kinematic, 실시간 이동 측위) 같은 다양한 보정 기법이 개발되어 측위 정확도를 지속적으로 끌어올리고 있습니다. 이러한 기술들은 매우 방대하지만, 이 책은 개발자 관점이 아닌 사용자 관점에 초점을 맞추겠습니다.
+
+2023년 기준으로 GNSS 측위는 약 10미터 정확도에서 실시간 센티미터급 정밀도로 발전했으며 폭넓게 보급되었습니다. 중국에서는 Qianxun(千寻), Hezhong(合众), Xunteng(讯腾) 같은 업체들이 광범위하고 저렴한 위성 측위 서비스를 제공하고 있으며, 스마트폰과 차량 같은 소비자 기기에도 점점 더 많이 통합되고 있습니다.
+
+자율주행 차량에서 가장 흔히 쓰이는 위성 측위 기술은 다음 두 가지입니다.
+
+* **단독 GNSS(Standalone GNSS)**: 전통적인 미터급 위성 측위 방식으로, 비용 효율이 높아 스마트폰과 차량 내비게이션에 널리 쓰입니다. 도로 수준(road-level) 내비게이션에는 충분하지만,footnote:[자율주행에는 보통 차량이 정확히 어느 차선에 있는지 식별하는 차선 수준(lane-level) 내비게이션이 요구되며, 이는 도로 수준 내비게이션보다 더 높은 안정성을 제공합니다.] 평행한 도로(예: 고속도로와 측도)를 구분하기에는 정확도가 부족합니다.
+* **RTK 측위(RTK Positioning)**: 신호 전송 오차를 해결하기 위해 좌표를 이미 알고 있는 지상 기준국이 차량의 GNSS 신호를 보정하는 차분 측위(differential positioning)가 개발되었습니다. RTK는 반송파 위상 차분 기술에 기반하며 하나 이상의 기준국을 이용해 실시간으로 보정된 위치를 제공합니다.
+
+현재 많은 기업이 광범위한 기준국 네트워크를 구축하고 4G/5G 통신망을 통해 차량 위치를 실시간으로 전달하는 자율주행용 RTK 서비스를 제공하고 있습니다. 양호한 환경에서는 RTK만으로도 자율주행이 가능하며, 일부 제공업체는 신뢰성을 높이기 위해 RTK와 관성 항법을 결합해 제공합니다.
+
+==== 실제 RTK 설치와 데이터 수신
+
+"백문이 불여일견"이라는 말처럼, 이제 자율주행 응용 분야에서 실제로 사용되는 RTK 데이터(GNSS 데이터도 동일하게 적용됨)를 살펴보겠습니다.
+
+RTK 수신기는 보통 차량 지붕에 원반 형태로 설치됩니다(흔히 '버섯 머리'라는 애칭으로 불립니다). 버섯 머리 하나만으로도 정밀한 위성 측위를 얻을 수 있으며, 수신기 두 개를 **듀얼 안테나(dual-antenna)** 구성으로 배치하면 두 안테나 사이의 위치 차이를 이용해 차량의 실시간 헤딩(heading) 각도를 계산할 수 있습니다.
+
+[[fig-apollo-rtk]]
+.바이두 Apollo 개발 키트의 듀얼 안테나 RTK 설치 구성
+image::ins-apollo-rtk.png[바이두 Apollo 듀얼 안테나 RTK 설치 구성]
+
+<<fig-apollo-rtk>>는 차량에 실제로 설치된 듀얼 안테나 RTK의 모습입니다. 차체 외판을 제거했기 때문에 다양한 센서의 설치 위치를 한눈에 확인할 수 있습니다. 이 차량에는 차량의 종축을 따라 앞쪽과 뒤쪽에 각각 하나씩, 총 두 개의 RTK 버섯 머리가 배치되어 있습니다. 다른 차량은 수평 또는 좌우 방향의 듀얼 안테나 구성을 사용하기도 합니다.
+
+듀얼 안테나 시스템에서는 일반적으로 다음 관례를 따릅니다.
+
+. 안테나 중 하나를 차량의 위치를 대표하는 **주 안테나(primary antenna)**로 지정합니다.
+. 주 안테나의 위치에서 **보조 안테나(secondary antenna)**의 위치를 빼 두 안테나 사이의 방향 벡터를 구하고, 이로부터 차량의 헤딩 각도(주로 요(yaw))를 유도합니다.
+. 좌우 배치의 경우 보통 왼쪽 안테나를 주 안테나로 지정합니다.
+. 전후 배치의 경우 보통 뒤쪽 안테나를 주 안테나로 지정합니다.
+
+다만 이는 어디까지나 관례일 뿐이며, 두 안테나는 본질적으로 동일하므로 역할을 서로 바꾸어도 무방합니다.
+
+[[fig-rtk-antenna]]
+.다양한 듀얼 안테나 RTK 설치 구성: 좌우, 전후, 대각선 배치
+image::ins-rtk-antenna.png[다양한 듀얼 안테나 RTK 설치 구성]
+
+듀얼 안테나 시스템에서 유념해야 할 주요 사항은 다음과 같습니다.
+
+* 차량의 각도를 정확하게 측정하려면 두 안테나를 가능한 한 멀리 떨어뜨려 배치해야 합니다.footnote:[두 안테나의 위치 모두 측정 잡음을 포함합니다. 안테나 간격이 넓을수록 잡음이 각도 계산에 미치는 영향이 줄어듭니다.]
+* 듀얼 안테나 사이의 거리를 RTK **베이스라인(baseline)**이라고 부릅니다.footnote:['베이스라인'이라는 용어는 여러 센서에서 널리 쓰입니다(예: RTK 베이스라인, 스테레오 카메라 베이스라인). 이들 사이의 연관성은 신경 쓰지 않으셔도 됩니다.]
+* 하나의 센서 시스템으로서 차량 위 RTK의 설치 위치는 변환 행렬로 표현되는 외부 파라미터(extrinsic parameters)로 기술할 수 있습니다.
+* 듀얼 안테나는 보통 동일 평면상에 놓이므로 회전 외부 파라미터는 **설치 요 각도(안테나 각도)**라는 단일 각도로 기술할 수 있고, 병진 외부 파라미터는 **설치 오프셋(안테나 위치)**이라고 부릅니다. 이 파라미터들은 일반적으로 기구 설계 단계에서 결정됩니다.
+
+위성 측위 시스템은 예외 없이 물체의 위치를 위도와 경도 좌표로 출력합니다. 이 출력 형식은 좌표 프레임을 임의로 정의할 수 있는 라이다나 비전 위치 추정 시스템과 달리 지구 고정 좌표계에 묶여 있습니다. 또한 듀얼 안테나 RTK의 각도 측정값도 관례적인 정의를 따릅니다. 실제 RTK 데이터를 처리하기 전에 먼저 자주 쓰이는 전역 좌표계를 소개하겠습니다.
+
+==== 대표적인 월드 좌표계
+
+물리 세계에서는 다양한 월드 좌표계가 널리 사용됩니다. 아래에서 그 정의를 간략히 살펴보겠습니다.
+
+===== 지리 좌표계
+
+[[fig-latlon]]
+.위도-경도 좌표계 개략도
+image::ins-latlon.png[위도-경도 좌표계 개략도]
+
+지구에서 가장 널리 쓰이는 좌표계는 **위도-경도(latitude-longitude) 좌표계**로, **지리 좌표계(Geographic Coordinate System)**라고도 합니다(<<fig-latlon>>). 여기에 고도를 결합하면 위도-경도-고도(LLA) 좌표계가 됩니다. 위도와 경도는 지구 표면을 균일하게 나눕니다. 경도는 본초 자오선을 기준으로 동서 각각 180도 범위이며, 위도는 적도를 기준으로 남북 각각 90도 범위입니다. 두 값 모두 도(degree) 또는 라디안(radian)으로 표현합니다. 고도는 해발 고도이거나 기준면 대비 측지 높이(geodetic height)일 수 있습니다.
+
+위도-경도 좌표계는 직관적이고 전 세계 어디에나 적용할 수 있어 많은 지도 시스템의 기본 형식이지만, 도시 규모 이하의 자율주행 응용에서는 다루기 불편합니다. 건물 수준의 좌표를 표현하려면 보통 소수점 이하 8~9자리가 필요하며, 미터 단위와의 변환이 비선형적(경도 1도는 극지방에서 0 m이지만 적도에서는 100 km 이상)이기 때문에 국소 좌표계를 사용할 필요가 있습니다.
+
+===== UTM 좌표계
+
+UTM(Universal Transverse Mercator, 횡메르카토르 도법) 좌표계는 WGS84 타원체 지구를 가로 원통에 투영한 것으로, 경도 방향 60개 구역과 위도 방향 20개 구역으로 나누고 각각 숫자와 알파벳 라벨을 부여합니다. 각도 분포는 대체로 균일하지만 지구 곡률 때문에 미터 거리는 달라지며, 위도 80° 이상의 극지방을 제외한 지역에서 사용됩니다(극지방에서는 왜곡이 커집니다).
+
+[[fig-utm]]
+.UTM 좌표계
+image::ins-utm.png[UTM 좌표계]
+
+각 구역(zone) 내의 규칙은 다음과 같습니다.
+
+* **동향(Easting)** 좌표는 중앙 자오선(latexmath:[x = 500{,}000\,\mathrm{m}] 부여)을 기준으로 동쪽으로 갈수록 증가합니다.
+* **북향(Northing)** 좌표는 적도로부터의 거리를 나타냅니다.
+* 이로써 구성되는 **ENU(East-North-Up)** 좌표계는 오른손 좌표계 규칙을 따릅니다.
+* 대안으로 **NED(North-East-Down)** 구성도 존재합니다.
+
+UTM의 장점은 센서와 호환되는 미터 단위를 사용한다는 점이지만, 구역 경계에서는 별도의 처리가 필요합니다. 다음 사항에 유의하십시오.
+
+. 투영 왜곡을 보정하기 위해 0.9996의 축척 계수가 적용됩니다.
+. ENU와 NED 좌표계는 Z축 방향이 서로 반대이므로 각도 정의에 영향을 미칩니다.
+. 한 구역의 최대 동서 폭은 약 667 km입니다.
+
+이러한 미터 기반 국소 좌표계는 전역 참조를 유지하면서도 자율주행 차량의 연산을 용이하게 만들어 줍니다.
+
+==== RTK 측정값의 변환과 표시
+
+많은 RTK 및 통합 항법 제조업체가 사용자가 선택한 좌표계로 좌표를 출력하는 기능을 제공하지만, 가장 기본적인 출력은 RTK 수신기가 측정한 위도-경도 좌표입니다. 이제 듀얼 안테나 구성으로 차량의 헤딩 각도를 결정하면서 RTK의 위도-경도 좌표를 미터 단위 UTM 좌표로 변환하는 방법을 보여 드리겠습니다. 여기서는 차량의 피치(pitch)와 롤(roll)을 무시하고 0으로 취급합니다. 따라서 차량이 **4자유도(4-DOF) 좌표**를 출력하지만, 피치와 롤이 0이라는 가정하에 RTK 출력 역시 6자유도 포즈 변환, 즉 latexmath:[\mathrm{SE}(3)] 포즈로 간주할 수 있습니다.
+
+앞 절에서 사용한 데이터를 계속 사용하겠습니다. 이 데이터는 ``data/ch3/`` 디렉터리에 있으며 IMU, RTK, 휠 속도 측정값으로 구성되어 있습니다. 텍스트 편집기로 파일을 열어 보면 다음과 같은 형식임을 확인할 수 있습니다.
+
+[source,bash]
+.예제 데이터 파일
+----
+GNSS 1571900872.47168827 30.0011840411666668 117.97859182983332 305.98748779296875 
+330.047799999999995 1
+ODOM 1571900872.50085688 0 0
+IMU 1571900872.56527948 -0.000740019602845583204 -0.000471238898038460995 
+6.98131700797720067e-06 0.362519161666666645 -0.0608012299999999908 
+9.82135997500000002
+----
+
+파일의 각 줄은 하나의 측정값을 나타내며, 접두어 'GNSS', 'IMU', 'ODOM'이 레코드 유형을 가리킵니다. GNSS 측정값의 각 줄에는 타임스탬프, 위도, 경도, 고도, 헤딩 각도, 헤딩 유효성 플래그가 들어 있습니다. IMU나 휠 속도 측정값에는 가속도계, 자이로스코프, 휠 속도 센서의 측정값이 들어 있습니다. 여기 사용된 GNSS 측위는 Qianxun FindCM 솔루션으로, 고정해(fixed solution) 모드에서 공칭 정확도는 2 cm입니다.
+
+위도-경도를 UTM 좌표로 변환하는 알고리즘은 복잡하고 이 책의 핵심 주제가 아니므로 ``thirdparty/utm_convert`` 디렉터리의 오픈소스 변환 방법을 사용하겠습니다.footnote:[참고: https://github.com/hobu/mgrs] GNSS 측정값에 대응하는 latexmath:[\mathrm{SE}(3)] 포즈를 편리하게 계산할 수 있도록 래퍼 함수를 추가했습니다. 변환 코드는 다음과 같습니다.
+
+[source,cpp]
+.ch3/utm_convert.cc
+----
+bool LatLon2UTM(const Vec2d& latlon, UTMCoordinate& utm_coor) {
+    long zone = 0;
+    char char_north = 0;
+    long ret = Convert_Geodetic_To_UTM(latlon[0] * math::kDEG2RAD, latlon[1] * math::kDEG2RAD, &zone, &char_north,
+                                       &utm_coor.xy_[0], &utm_coor.xy_[1]);
+    utm_coor.zone_ = (int)zone;
+    utm_coor.north_ = char_north == 'N';
+
+    return ret == 0;
+}
+
+bool ConvertGps2UTM(GNSS& gps_msg, const Vec2d& antenna_pos, const double& antenna_angle, const Vec3d& map_origin) {
+    /// 위도-경도-고도를 UTM으로 변환
+    UTMCoordinate utm_rtk;
+    if (!LatLon2UTM(gps_msg.lat_lon_alt_.head<2>(), utm_rtk)) {
+        return false;
+    }
+    utm_rtk.z_ = gps_msg.lat_lon_alt_[2];
+
+    /// GPS 헤딩을 라디안으로 변환
+    double heading = 0;
+    if (gps_msg.heading_valid_) {
+        heading = (90 - gps_msg.heading_) * math::kDEG2RAD;  // NED에서 ENU로 변환
+    }
+
+    /// TWG에서 TWB로 변환
+    SE3 TBG(SO3::rotZ(antenna_angle * math::kDEG2RAD), Vec3d(antenna_pos[0], antenna_pos[1], 0));
+    SE3 TGB = TBG.inverse();
+
+    /// 지도 원점이 지정된 경우 차감
+    double x = utm_rtk.xy_[0] - map_origin[0];
+    double y = utm_rtk.xy_[1] - map_origin[1];
+    double z = utm_rtk.z_ - map_origin[2];
+    SE3 TWG(SO3::rotZ(heading), Vec3d(x, y, z));
+    SE3 TWB = TWG * TGB;
+
+    gps_msg.utm_valid_ = true;
+    gps_msg.utm_.xy_[0] = TWB.translation().x();
+    gps_msg.utm_.xy_[1] = TWB.translation().y();
+    gps_msg.utm_.z_ = TWB.translation().z();
+
+    if (gps_msg.heading_valid_) {
+        // 회전을 포함한 포즈 구성
+        gps_msg.utm_pose_ = TWB;
+    } else {
+        // 병진만 포함한 SE3 구성
+        // 참고: 설치 오프셋이 존재하는 경우 실제 차량 포즈를 유도할 수 없음
+        gps_msg.utm_pose_ = SE3(SO3(), TWB.translation());
+    }
+
+    return true;
+}
+----
+
+위도-경도를 UTM으로 변환하는 일은 라이브러리 함수가 담당하며, 우리는 RTK 외부 파라미터를 고려하여 UTM 좌표를 GNSS 좌표계에서 차량 관측 포즈로 변환해야 합니다. 이 절에서 사용한 듀얼 안테나 RTK 설치 구성은 <<fig-dual-rtk-coor>>와 같으며, 파란색 축 latexmath:[x_B, y_B, O_B]가 차량 바디 좌표계를, 빨간색 축 latexmath:[x_G, y_G, O_G]가 GNSS 수신기 좌표계를 나타냅니다.
+
+수학적으로 RTK의 UTM 좌표 측정값을 latexmath:[\mathbf{T}_{WG}]로 다룰 수 있습니다(latexmath:[W]는 월드 좌표계, latexmath:[G]는 GNSS 수신기 좌표계). 이후 융합 측위를 편하게 수행하려면 이를 차량 바디 좌표계 latexmath:[B] 기준의 latexmath:[\mathbf{T}_{WB}]로 변환해야 합니다. 따라서 GNSS 수신기와 차량 사이의 외부 파라미터는 latexmath:[\mathbf{T}_{GB}] 또는 latexmath:[\mathbf{T}_{BG}]로 기술할 수 있습니다.
+
+[[fig-dual-rtk-coor]]
+.이 책의 예제에서 사용한 RTK 설치 구성. 하첨자 latexmath:[G]는 GNSS 수신기 좌표계, latexmath:[B]는 차량 바디 좌표계를 뜻합니다. 주 안테나는 차량 오른쪽 뒤에, 보조 안테나는 왼쪽 앞에 위치합니다.
+image::ins-dual-rtk-coor.png[RTK 설치 구성]
+
+캘리브레이션 파라미터에서는 설치 오프셋 latexmath:[\mathbf{a}_t]를 latexmath:[B] 좌표계에서 표현한 latexmath:[O_B]에서 latexmath:[O_G]로의 벡터로 지정하며, 이는 본질적으로 latexmath:[\mathbf{T}_{BG}]의 병진 성분에 해당합니다. 동시에 설치 각도 latexmath:[a_\theta]는 latexmath:[B] 좌표계의 latexmath:[x]축에서 latexmath:[G] 좌표계의 latexmath:[x]축으로의 회전 각도로 정의합니다. latexmath:[\mathbf{a}_t]와 latexmath:[a_\theta]를 latexmath:[\mathbf{T}_{BG}]에 대입하면 다음을 얻습니다.
+
+[stem]
+++++
+\mathbf{T}_{BG} = \begin{bmatrix}
+\mathbf{R}_Z (a_{\theta}) & \mathbf{a}_t \\
+\mathbf{0}^\top & 1
+\end{bmatrix},
+++++
+
+여기서 latexmath:[\mathbf{R}_Z]는 latexmath:[Z]축 기준 회전 행렬입니다.
+
+이러한 **설치 각도**와 **설치 오프셋** 정의는 직관적이지만 유일한 방법은 아니라는 점을 기억하십시오. 구체적인 정의는 작업 편의성을 우선시해야 합니다. 캘리브레이션 담당자가 쉽게 측정할 수만 있다면 이 파라미터들을 반대 방향으로 정의해도 됩니다. 보통은 실제 현장 작업을 수학적 정의에 억지로 맞추기보다 수학 기호를 실무 관례에 맞춥니다. 캘리브레이션 담당자가 latexmath:[\mathbf{R}_{BG}]나 latexmath:[\mathbf{t}_{BG}]를 직접 측정하기는 어렵지만, 두 지점 사이의 연결 벡터나 두 직선 사이의 각도는 쉽게 측정할 수 있습니다.
+
+차량 바디 좌표계에서 월드 좌표계로의 변환 행렬 latexmath:[\mathbf{T}_{WB}]는 RTK 측정값과 외부 파라미터로부터 다음과 같이 유도할 수 있습니다.
+
+[stem]
+++++
+\mathbf{T}_{WB} = \mathbf{T}_{WG} \mathbf{T}_{GB}.
+++++
+
+회전 성분과 병진 성분으로 전개하면 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{R}_{WB} = \mathbf{R}_{WG} \mathbf{R}_{GB}, \quad \mathbf{t}_{WB} = \mathbf{R}_{WG} \mathbf{t}_{GB} + \mathbf{t}_{WG}.
+++++
+
+여기서 중요한 주의점이 있습니다. RTK 외부 파라미터 latexmath:[\mathbf{t}_{GB}]를 알고 있더라도 차량 좌표 latexmath:[\mathbf{t}_{WB}]를 구하려면 RTK의 자세 latexmath:[\mathbf{R}_{WG}]를 알아야 합니다. 설치 오프셋 latexmath:[\mathbf{t}_{GB}]가 0이 아닌 단일 안테나 구성에서는 **차량 자세를 알 수 없을 때 차량의 월드 좌표를 정확히 결정할 수 없습니다**. 다만 차량 자세 latexmath:[\mathbf{R}_{WB}]를 추정하는 상태 추정 알고리즘에서는 latexmath:[\mathbf{R}_{WB} \mathbf{R}_{BG}]를 현재의 latexmath:[\mathbf{R}_{WG}]로 사용할 수 있습니다.
+
+또한 변환 프로그램은 **ENU(East-North-Up)**와 **NED(North-East-Down)** 좌표계 간의 변환도 처리합니다. RTK 제조업체마다 미리 정의한 규칙에 따라 각도를 출력하므로 각도 정의에 불일치가 생길 수 있습니다. 이 책은 동쪽과 북쪽을 latexmath:[XY]축으로 삼는 UTM 좌표계(ENU 프레임)를 사용하는 반면, 예제 RTK 제조업체는 NED 좌표를 출력합니다. 전자는 동쪽을 0도로 삼고 후자는 북쪽을 0도로 삼으며 회전 방향도 반대입니다. 따라서 NED 프레임의 방위각 latexmath:[h]는 ENU 프레임의 각도 latexmath:[h']로 다음과 같이 변환됩니다.
+
+[stem]
+++++
+h' = \pi/2 - h.
+++++
+
+앞선 코드에 이 각도 변환이 구현되어 있습니다.
+
+이제 데이터 파일의 GNSS 측정값을 포즈로 변환해 출력 파일에 저장하는 프로그램을 작성하겠습니다. 독자 여러분께서는 파이썬 스크립트로 전체 GNSS 궤적을 그려 볼 수 있으며, 동시에 실시간 그래픽 인터페이스에 RTK 포즈를 표시해 현재 위치와 자세를 즉시 시각화할 수 있습니다.
+
+==== RTK 측정값 시각화
+
+많은 RTK 및 통합 항법 제조업체가 사용자가 선택한 좌표계로 좌표를 출력하지만, 가장 기본적인 출력은 수신기가 측정한 위도-경도 좌표입니다. 아래 코드는 듀얼 안테나 구성으로 차량의 헤딩 각도를 구하면서 RTK 위도-경도 좌표를 미터 단위 UTM 좌표로 변환하고 시각화하는 전체 프로그램입니다.
+
+[source,cpp]
+.ch3/process_gnss.cc
+----
+DEFINE_string(txt_path, "./data/ch3/10.txt", "입력 데이터 파일 경로");
+
+// 제공된 데이터셋에 특화된 파라미터
+DEFINE_double(antenna_angle, 12.06, "RTK 안테나 설치 각도 (도)");
+DEFINE_double(antenna_pox_x, -0.17, "RTK 안테나 설치 오프셋 X");
+DEFINE_double(antenna_pox_y, -0.20, "RTK 안테나 설치 오프셋 Y");
+
+/**
+ * 이 프로그램은 GNSS 데이터 처리를 시연합니다.
+ * 원시 GNSS 측정값을 후속 처리를 위한 6자유도 포즈로 변환합니다.
+ * UTM 변환, RTK 안테나 외부 파라미터, 좌표 변환이 필요합니다.
+ *
+ * 결과는 파일에 저장되며 파이썬 스크립트로 시각화합니다.
+ */
+
+int main(int argc, char** argv) {
+    sad::TxtIO io(fLS::FLAGS_txt_path);
+
+    std::ofstream fout("./data/ch3/gnss_output.txt");
+    Vec2d antenna_pos(FLAGS_antenna_pox_x, FLAGS_antenna_pox_y);
+
+    auto save_result = [](std::ofstream& fout, double timestamp, const SE3& pose) {
+        auto save_vec3 = [](std::ofstream& fout, const Vec3d& v) {
+            fout << v[0] << " " << v[1] << " " << v[2] << " ";
+        };
+        auto save_quat = [](std::ofstream& fout, const Quatd& q) {
+            fout << q.w() << " " << q.x() << " " << q.y() << " " << q.z() << " ";
+        };
+
+        fout << std::setprecision(18) << timestamp << " " << std::setprecision(9);
+        save_vec3(fout, pose.translation());
+        save_quat(fout, pose.unit_quaternion());
+        fout << std::endl;
+    };
+
+    std::shared_ptr<sad::ui::PangolinWindow> ui = nullptr;
+    if (FLAGS_with_ui) {
+        ui = std::make_shared<sad::ui::PangolinWindow>();
+        ui->Init();
+    }
+
+    bool first_gnss_set = false;
+    Vec3d origin = Vec3d::Zero();
+    io.SetGNSSProcessFunc([&](const sad::GNSS& gnss) {
+        sad::GNSS gnss_out = gnss;
+        if (sad::ConvertGps2UTM(gnss_out, antenna_pos, FLAGS_antenna_angle)) {
+            if (first_gnss_set == false) {
+                origin = gnss_out.utm_pose_.translation();
+                first_gnss_set = true;
+            }
+            gnss_out.utm_pose_.translation() -= origin;
+
+            save_result(fout, gnss_out.unix_time_, gnss_out.utm_pose_);
+            ui->UpdateNavState(
+                sad::NavStated(gnss_out.unix_time_, gnss_out.utm_pose_.so3(),
+                               gnss_out.utm_pose_.translation()));
+
+            usleep(1e4);
+        }
+    }).Go();
+
+    if (ui) {
+        while (!ui->ShouldQuit()) {
+            usleep(1e5);
+        }
+        ui->Quit();
+    }
+
+    return 0;
+}
+----
+
+이 프로그램은 RTK 측정값을 UTM 포즈로 변환하고 원점 오프셋을 제거한 뒤 텍스트 파일에 기록하고 UI에 표시합니다. 다음과 같이 실행합니다.
+
+[source,bash]
+.터미널 명령
+----
+bin/process_gnss --txt_path ./data/ch3/10.txt
+----
+
+변환된 6자유도 좌표는 ``data/ch3/gnss_output.txt``에 저장됩니다. 시각화 스크립트는 다음과 같이 실행합니다.
+
+[source,bash]
+.터미널 명령
+----
+python3 scripts/plot_ch3_gnss_2d.py ./data/ch3/gnss_output.txt
+----
+
+<<fig-gnss-traj>>는 2D 및 3D 궤적 플롯을 보여 줍니다. 여기서 다음과 같은 특징을 관찰할 수 있습니다.
+
+* RTK는 뛰어난 수평 궤적 정확도를 제공합니다.
+* 수직 방향 측정값에는 뚜렷한 잡음과 오차가 나타납니다.
+* 이 예제는 GNSS 환경이 좋은 구간이며, 다른 데이터셋에는 까다로운 구간도 포함되어 있습니다.
+
+[[fig-gnss-traj]]
+.GNSS 궤적의 2D 및 3D 뷰
+image::ins-gnss-traj.png[GNSS 궤적의 2D 및 3D 뷰]
+
+실시간 화면(<<fig-process-gnss>>)에서는 다음을 확인할 수 있습니다.
+
+* RTK 헤딩이 유효할 때 차량 자세(X 전방, Y 좌측, Z 상방)가 올바르게 표시됩니다.
+* 위치에 비해 각도 측정값의 불안정성이 눈에 띄게 큽니다.
+* 헤딩이 끊긴 구간에서는 포즈 해가 불완전해지면서 위치가 흔들립니다.
+
+[[fig-process-gnss]]
+.실시간 GNSS 궤적 시각화
+image::ins-ch3-process-gnss.png[실시간 GNSS 궤적 시각화]
+
+참고로 이 절에서는 RTK가 제공하는 위치와 헤딩만 사용합니다. 일부 RTK/INS 시스템은 추가적인 IMU 데이터(각속도/선속도)를 함께 출력하기도 하지만, 여기서는 기본 원리에 집중합니다.
+
+=== 오차 상태 칼만 필터를 이용한 통합 항법 구현
+
+RTK 장치는 다소 불안정한 포즈 관측 소스를 제공하며, 우리는 이를 측위 필터의 관측 입력으로 직접 사용할 수 있습니다. 이 절에서는 이후 알고리즘과의 비교를 위해 확장 칼만 필터로 RTK와 IMU를 결합하는 전통적인 통합 항법 알고리즘을 구성합니다. 엄밀히 말해 독자 여러분께 소개할 알고리즘은 **오차 상태 칼만 필터(Error-State Kalman Filter, ESKF)**입니다. ESKF는 GINS 통합 항법부터 비주얼 SLAM(<<Kleinert2010>>, <<Li2013>>, <<Davison2003>>) 및 외부 파라미터 캘리브레이션(<<Kelly2011>>, <<Mirzaei2008>>)에 이르기까지 광범위하게 활용됩니다.
+
+왜 ESKF가 필요할까요? ESKF와 EKF는 무엇이 다를까요? 동기부터 차근차근 출발해 보겠습니다. 이렇게 단순한 것에서 복잡한 것으로 단계적으로 나아가면 여러 알고리즘의 발전 과정을 이해하는 데도 큰 도움이 됩니다.
+
+==== ESKF의 수학적 유도
+
+앞에서 IMU 장치의 관측 모델을 소개했습니다. 이제 IMU를 운동 모델로, GNSS 관측을 측정 모델로 삼아 전체 필터를 유도해야 합니다. 이 과정은 그리 어렵지 않습니다.
+
+상태 변수를 다음과 같이 정의하겠습니다.
+
+[stem]
+++++
+\mathbf{x} = [\mathbf{p}, \mathbf{v}, \mathbf{R}, \mathbf{b}_g, \mathbf{b}_a, \mathbf{g}]^\top,
+++++
+
+모든 변수는 기본적으로 latexmath:[()_{WB}] 하첨자를 가지며, latexmath:[\mathbf{p}]는 병진 위치, latexmath:[\mathbf{v}]는 속도, latexmath:[\mathbf{R}]은 회전, latexmath:[\mathbf{b}_g, \mathbf{b}_a]는 바이어스, latexmath:[\mathbf{g}]는 중력입니다. 앞의 <<eq-motion-equation,운동학 방정식>>에 IMU 측정값을 대입하면 상태 변수의 연속 시간 운동 방정식은 다음과 같습니다.
+
+[[eq-ekf-continuous]]
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{p}} &= \mathbf{v}, \\
+\dot{\mathbf{v}} &= \mathbf{R} (\tilde{\mathbf{a}} - \mathbf{b}_{a} - \boldsymbol{\eta}_a) + \mathbf{g}, \\
+\dot{\mathbf{R}} &= \mathbf{R} \left( \tilde{\boldsymbol{\omega}} - \mathbf{b}_{g} - \boldsymbol{\eta}_g \right)^\wedge, \\
+\dot{\mathbf{b}}_{g} &= \boldsymbol{\eta}_{bg}, \\
+\dot{\mathbf{b}}_{a} &= \boldsymbol{\eta}_{ba}, \\
+\dot{\mathbf{g}} &= \mathbf{0}.
+\end{aligned}
+++++
+
+EKF 예측 단계에서 공분산을 예측하려면 이 방정식을 선형화해야 합니다. 이론적으로 이산 시간 선형화 형태는 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{x}_{k+1} = \mathbf{f} (\mathbf{x}_k) + \mathbf{F} \mathrm{d} \mathbf{x} + \mathbf{w},
+++++
+
+여기서 latexmath:[\mathbf{F} = \left. \frac{\partial \mathbf{f}}{\partial \mathbf{x}} \right|_{\mathbf{x}_{k}}]는 계수 행렬입니다. 그런데 여기서 현실적인 문제가 발생합니다. 한편으로 latexmath:[\mathbf{F}]는 어떤 섭동에 대한 회전 행렬 latexmath:[\mathbf{R}]의 미분을 계산해야 하는데, 텐서를 도입하지 않고서는 벡터에 대한 행렬의 미분을 표현할 수 없습니다. 전통적인 알고리즘은 오일러 각이나 쿼터니언의 네 스칼라를 상태 변수로 사용하는 타협안을 흔히 택하지만(<<crassidis2006sigma>>), 이 방식은 다양체 위의 기법을 우아하게 활용할 수 없습니다. 다른 한편으로 관성 항법과 위성 항법을 통합할 때 latexmath:[\mathbf{x}]의 병진 변수는 전역 좌표계를 사용하게 됩니다. 그러면 latexmath:[\mathbf{x}]의 수치가 매우 커져서 상황에 따라 부동소수점 유효 자릿수 범위를 초과할 수 있고, 수치 계산에서 흔히 말하는 '큰 수가 작은 수를 삼켜 버리는' 계산 실패로 이어질 수 있습니다(<<bonnans2006numerical>>).
+
+이로 인해 다음과 같은 생각이 자연스럽게 떠오릅니다. 운동 방정식과 관측 방정식을 유도할 때 상태의 평균과 공분산을 latexmath:[\mathbf{x}]와 latexmath:[\mathbf{P}]로 직접 표현하지 않을 수 없을까요? 기존 칼만 필터의 **갱신량(update quantity)**을 이용해 이 두 방정식을 유도할 수는 없을까요? 칼만 필터의 관측 단계를 떠올려 보겠습니다.
+
+[stem]
+++++
+\mathbf{x}_k = \mathbf{x}_{k, \mathrm{pred}} + \mathbf{K}_k \underbrace{(\mathbf{z}_k - \mathbf{H}_k \mathbf{x}_{k, \mathrm{pred}})}_{\text{update quantity}}.
+++++
+
+다양체의 맥락에서 우변의 갱신량은 접공간(tangent space) 위의 벡터여야 하며, 가운데의 덧셈은 다양체의 일반화된 덧셈과 접공간의 지수 사상이어야 합니다. 그런데 아예 이 갱신량(즉 오차 상태) 자체를 필터의 상태 변수로 삼아 운동 모델과 관측 모델을 유도할 수도 있습니다. 이것이 바로 **오차 상태 칼만 필터(ESKF)**입니다. 더 나아가 병진과 회전뿐만 아니라 모든 상태를 오차 상태로 표현하는 것이 ESKF의 전형적인 방식입니다.
+
+ESKF는 전통적 시스템과 현대적 시스템 모두에서 폭넓게 쓰이며, 통합 항법 필터로서뿐만 아니라 LIO나 VIO 같은 복잡한 시스템을 구현하는 데도 활용됩니다(<<Xu2021>>, <<xu2021fast>>, <<Bloesch2017>>). 전통적인 KF와 비교했을 때 ESKF의 장점은 다음과 같이 요약할 수 있습니다(<<Madyastha2011>>).
+
+. 회전을 다룰 때 ESKF 상태 변수는 최소 파라미터 표현, 즉 3차원 변수를 사용해 회전 증분을 표현할 수 있습니다. 이 변수는 벡터 공간인 접공간에 놓입니다. 반면 전통적인 KF는 쿼터니언(4차원)이나 더 높은 차원의 변수(회전 행렬, 9차원)를 써야 하거나 특이점이 있는 표현(오일러 각)을 써야 합니다.
+. ESKF는 항상 원점 근처, 즉 특이점에서 멀리 떨어진 영역에서 동작하므로 수치적으로 더 안정적이며, 동작점에서 너무 멀어져 선형화 근사가 부정확해지는 문제를 피할 수 있습니다.
+. ESKF의 상태량은 크기가 작아 2차 항을 상대적으로 무시할 수 있습니다. 대부분의 야코비안 행렬이 미소량 조건에서 매우 단순해지며 때로는 단위 행렬로 대체할 수 있습니다.
+. 오차 상태의 운동학 역시 원래 상태 변수에 비해 작으므로(미소량의 운동학), 갱신 부분을 원래 상태 변수로 쉽게 돌려보낼 수 있습니다.
+
+ESKF에서는 보통 원래의 상태 변수를 **명목 상태 변수(nominal state variables)**라 하고, ESKF 내부의 상태 변수를 **오차 상태 변수(error state variables)**라 합니다. 명목 상태 변수와 오차 상태 변수의 합을 **참값(true value)**이라고 부릅니다. 잡음을 오차 상태 변수 쪽에서 처리함으로써 명목 상태 변수의 방정식은 잡음이 없는 형태로 간결하게 쓸 수 있습니다. 처음에는 이 접근이 복잡해 보일 수 있지만 잡음을 분리하면 명목 상태 방정식이 훨씬 깔끔해집니다. 필터 자체는 주로 오차 상태가 어떻게 진화하고 관측되며 필터링되는지만 고려하면 되며 명목 상태와의 결합은 최소화됩니다.
+
+ESKF의 동작 흐름은 다음과 같습니다. IMU 측정 데이터가 들어오면 이를 명목 상태 변수에 적분합니다. 이 과정에서는 잡음을 고려하지 않으므로 결과는 당연히 빠르게 드리프트하며, 이 오차 성분을 오차 변수로 다룹니다. 이동하는 동안 명목 상태는 IMU 데이터로 전파되고, 오차 상태는 가우시안 잡음 때문에 커집니다. 이때 ESKF 오차 상태의 평균과 공분산은 오차 상태가 퍼져 나가는 구체적인 크기(가우시안 분포로 취급)를 기술합니다.footnote:[다만 뒤에서 확인하겠지만 모든 잡음 항이 영평균 백색 잡음이므로 운동 방정식에서 오차 상태의 평균은 계속 0으로 유지되고 공분산만 커집니다.] 또한 ESKF의 갱신 과정은 IMU 이외의 센서 관측에 의존합니다. 갱신 단계에서는 센서 데이터를 이용해 오차 상태의 **사후(posterior)** 평균과 공분산을 업데이트합니다. 그다음 이 오차를 명목 상태 변수에 **병합**하고 ESKF를 0으로 리셋함으로써 예측-갱신 주기를 한 번 완료합니다.
+
+이제 ESKF의 두 과정을 유도해 보겠습니다. ESKF의 참 상태를 latexmath:[\mathbf{x}_t = [\mathbf{p}_t, \mathbf{v}_t, \mathbf{R}_t, \mathbf{b}_{at}, \mathbf{b}_{gt}, \mathbf{g}_t\]^\top]로 정의합니다. 하첨자 latexmath:[t]는 latexmath:[\mathrm{true}], 즉 참 상태를 뜻합니다. 이 상태는 시간에 따라 변하며 latexmath:[\mathbf{x}_t(t)]로 표기할 수도 있습니다. 연속 시간에서 IMU 측정값을 latexmath:[\tilde{\boldsymbol{\omega}}, \tilde{\mathbf{a}}]로 두면 상태 변수의 미분과 관측값 사이의 관계는 다음과 같습니다.
+
+[[eq-eskf-true-state]]
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{p}}_t &= \mathbf{v}_t, \\
+\dot{\mathbf{v}}_t &= \mathbf{R}_t (\tilde{\mathbf{a}} - \mathbf{b}_{at} - \boldsymbol{\eta}_a) + \mathbf{g}_t, \\
+\dot{\mathbf{R}}_t &= \mathbf{R}_t \left( \tilde{\boldsymbol{\omega}} - \mathbf{b}_{gt} - \boldsymbol{\eta}_g \right)^\wedge, \\
+\dot{\mathbf{b}}_{gt} &= \boldsymbol{\eta}_{bg}, \\
+\dot{\mathbf{b}}_{at} &= \boldsymbol{\eta}_{ba}, \\
+\dot{\mathbf{g}}_t &= \mathbf{0}.
+\end{aligned}
+++++
+
+이는 앞의 <<eq-ekf-continuous,연속 시간 운동 방정식>>과 일치합니다. 중력 latexmath:[\mathbf{g}]를 상태 변수에 포함한 주된 이유는 IMU의 초기 자세를 쉽게 결정하기 위해서입니다. 만약 상태 방정식에 중력을 명시하지 않으면 이후 계산을 위해 IMU의 초기 자세 latexmath:[\mathbf{R}(0)]을 사전에 알아내야 하며, 이 경우 IMU 자세는 초기 수평면 기준으로 기술됩니다. 반면 중력을 명시적으로 표현하면 IMU 초기 자세를 단위 행렬 latexmath:[\mathbf{R} = \mathbf{I}]로 설정하고, 중력 방향을 통해 수평면 대비 IMU의 현재 자세를 파악할 수 있습니다. 두 방법 모두 가능하지만, 중력을 별도로 표현하면 초기 자세 표현이 단순해지고 선형성도 다소 높아집니다(<<Lupton2009>>).
+
+관측값과 잡음을 벡터로 정리하면 위 식을 행렬 형태로 쓸 수도 있지만, 행렬에 0 원소가 너무 많아 현재 형태보다 크게 간결해지지 않으므로 전개된 방정식을 그대로 사용하겠습니다. 이제 오차 상태 방정식을 유도하기 위해 먼저 오차 상태 변수를 다음과 같이 정의합니다.
+
+[[eq-eskf-true-to-error]]
+[stem]
+++++
+\begin{aligned}
+\mathbf{p}_t &= \mathbf{p} + \delta \mathbf{p}, \\
+\mathbf{v}_t &= \mathbf{v} + \delta \mathbf{v}, \\
+\mathbf{R}_t &= \mathbf{R} \delta \mathbf{R} \quad \text{or} \quad \mathbf{q}_t = \mathbf{q} \delta \mathbf{q}, \\
+\mathbf{b}_{gt} &= \mathbf{b}_g + \delta \mathbf{b}_g, \\
+\mathbf{b}_{at} &= \mathbf{b}_a + \delta \mathbf{b}_a, \\
+\mathbf{g}_t &= \mathbf{g} + \delta \mathbf{g}.
+\end{aligned}
+++++
+
+하첨자가 없는 항들이 <<eq-eskf-true-state,참 상태 방정식>>에 대응하는 **명목 상태 변수**입니다. 명목 상태 변수의 운동학 방정식은 **잡음을 무시한다**는 점만 제외하면 참값과 동일합니다(잡음은 오차 상태 방정식에서 고려합니다). 회전 부분의 latexmath:[\delta \mathbf{R}]은 리 대수 latexmath:[\mathrm{Exp}(\delta \boldsymbol{\theta})]로 표현할 수 있으므로 (c)식은 지수 형태로 써야 합니다.
+
+오차 상태 식 (a), (d), (e), (f)는 양변을 시간으로 미분하면 곧바로 대응되는 미분식을 얻을 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\delta \dot{\mathbf{p}} &= \delta \mathbf{v}, \\
+\delta \dot{\mathbf{b}}_g &= \boldsymbol{\eta}_{bg}, \\
+\delta \dot{\mathbf{b}}_a &= \boldsymbol{\eta}_{ba}, \\
+\delta \dot{\mathbf{g}} &= \mathbf{0}.
+\end{aligned}
+++++
+
+(b)식과 (c)식은 latexmath:[\delta \mathbf{R}]과 관련되어 약간 더 복잡하므로 아래에서 따로 유도하겠습니다.
+
+===== 오차 상태의 회전 항
+
+<<eq-eskf-true-to-error,오차 상태 정의>>의 (c)식 양변을 시간으로 미분하면 다음을 얻습니다.
+
+[[eq-eskf-rot-deriv]]
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{R}}_t &= \dot{\mathbf{R}} \mathrm{Exp} (\delta \boldsymbol{\theta}) + \mathbf{R} \dot{\mathrm{Exp}(\delta \boldsymbol{\theta})}, \\
+&\stackrel{\mathrm{(c)}}{=} \mathbf{R}_t \left( \tilde{\boldsymbol{\omega}} - \mathbf{b}_{gt} - \boldsymbol{\eta}_g \right)^\wedge.
+\end{aligned}
+++++
+
+우변의 latexmath:[\dot{\mathrm{Exp}(\delta \boldsymbol{\theta})}] 항은 다음 관계를 만족합니다.
+
+[stem]
+++++
+\dot{\mathrm{Exp}(\delta \boldsymbol{\theta})} = \mathrm{Exp}(\delta \boldsymbol{\theta}) \delta \dot{\boldsymbol{\theta}}^\wedge.
+++++
+
+따라서 <<eq-eskf-rot-deriv,위 식>>의 첫 번째 표현은 다음과 같이 쓸 수 있습니다.
+
+[stem]
+++++
+\dot{\mathbf{R}} \mathrm{Exp} (\delta \boldsymbol{\theta}) + \mathbf{R} \dot{\mathrm{Exp}(\delta \boldsymbol{\theta})} = \mathbf{R} (\tilde{\boldsymbol{\omega}}-\mathbf{b}_g)^\wedge \mathrm{Exp}(\delta \boldsymbol{\theta}) + \mathbf{R} \mathrm{Exp}(\delta \boldsymbol{\theta}) \delta \dot{\boldsymbol{\theta}}^\wedge.
+++++
+
+두 번째 표현은 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{R}_t \left( \tilde{\boldsymbol{\omega}} - \mathbf{b}_{gt} - \boldsymbol{\eta}_g \right)^\wedge = \mathbf{R} \mathrm{Exp} (\delta \boldsymbol{\theta}) \left( \tilde{\boldsymbol{\omega}} - \mathbf{b}_{gt} - \boldsymbol{\eta}_g \right)^\wedge.
+++++
+
+두 표현을 비교하여 latexmath:[\delta \dot{\boldsymbol{\theta}}^\wedge]를 한쪽으로 넘기고 양변의 latexmath:[\mathbf{R}]을 소거한 뒤 동류항을 정리하면 다음을 얻습니다.
+
+[stem]
+++++
+\mathrm{Exp} (\delta \boldsymbol{\theta}) \delta \dot{\boldsymbol{\theta}}^\wedge = \mathrm{Exp} (\delta \boldsymbol{\theta}) \left( \tilde{\boldsymbol{\omega}} - \mathbf{b}_{gt} - \boldsymbol{\eta}_g \right)^\wedge - (\tilde{\boldsymbol{\omega}}-\mathbf{b}_g)^\wedge \mathrm{Exp}(\delta \boldsymbol{\theta}).
+++++
+
+latexmath:[\mathrm{Exp}(\delta \boldsymbol{\theta})] 자체가 latexmath:[\mathrm{SO}(3)] 행렬이므로 latexmath:[\mathrm{SO}(3)]의 수반 성질(adjoint property)
+
+[stem]
+++++
+\boldsymbol{\phi}^\wedge \mathbf{R} = \mathbf{R} (\mathbf{R}^\top \boldsymbol{\phi})^\wedge
+++++
+
+을 이용해 위 식의 latexmath:[\mathrm{Exp}(\delta \boldsymbol{\theta})] 순서를 바꿉니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathrm{Exp} (\delta \boldsymbol{\theta}) \delta \dot{\boldsymbol{\theta}}^\wedge &= \mathrm{Exp} (\delta \boldsymbol{\theta}) \left( \tilde{\boldsymbol{\omega}} - \mathbf{b}_{gt} - \boldsymbol{\eta}_g \right)^\wedge - \mathrm{Exp} (\delta \boldsymbol{\theta}) \left( \mathrm{Exp} (-\delta \boldsymbol{\theta}) (\tilde{\boldsymbol{\omega}}-\mathbf{b}_g) \right)^\wedge \\
+&= \mathrm{Exp} (\delta \boldsymbol{\theta}) \left[ (\tilde{\boldsymbol{\omega}} - \mathbf{b}_{gt} - \boldsymbol{\eta}_g)^\wedge - (\mathrm{Exp} (-\delta \boldsymbol{\theta}) (\tilde{\boldsymbol{\omega}}-\mathbf{b}_g) )^\wedge \right] \\
+&\approx \mathrm{Exp} (\delta \boldsymbol{\theta}) \left[ (\tilde{\boldsymbol{\omega}} - \mathbf{b}_{gt} - \boldsymbol{\eta}_g)^\wedge - \left((\mathbf{I} - \delta \boldsymbol{\theta}^\wedge)(\tilde{\boldsymbol{\omega}}-\mathbf{b}_g )\right)^\wedge \right] \\
+&= \mathrm{Exp} (\delta \boldsymbol{\theta}) \left[ \mathbf{b}_g - \mathbf{b}_{gt} -\boldsymbol{\eta}_g + \delta \boldsymbol{\theta}^\wedge \tilde{\boldsymbol{\omega}} - \delta \boldsymbol{\theta}^\wedge \mathbf{b}_{g} \right]^\wedge \\
+&= \mathrm{Exp} (\delta \boldsymbol{\theta}) \left[ (-\tilde{\boldsymbol{\omega}}+\mathbf{b}_g)^\wedge \delta \boldsymbol{\theta} - \delta \mathbf{b}_g - \boldsymbol{\eta}_g \right]^\wedge.
+\end{aligned}
+++++
+
+좌변의 계수를 소거하면 다음을 얻습니다.
+
+[stem]
+++++
+\delta \dot{\boldsymbol{\theta}} \approx -(\tilde{\boldsymbol{\omega}} - \mathbf{b}_g)^\wedge \delta \boldsymbol{\theta} - \delta \mathbf{b}_g - \boldsymbol{\eta}_g.
+++++
+
+이 식의 latexmath:[\approx] 기호는 latexmath:[\mathrm{Exp}(-\delta \boldsymbol{\theta})]의 전개에서 비롯된 것입니다. latexmath:[\delta \boldsymbol{\theta}]의 2차 미소량을 무시한다면 등호로 써도 됩니다.
+
+===== 오차 상태의 속도 항
+
+다음으로 <<eq-eskf-true-to-error,오차 상태 정의>>의 (b)식에 대한 오차 형태를 살펴보겠습니다. 마찬가지로 양변을 시간으로 미분하면 latexmath:[\delta \dot{\mathbf{v}}]의 표현식을 얻을 수 있습니다. 방정식의 좌변은 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\dot{\mathbf{v}}_t &= \mathbf{R}_t(\tilde{\mathbf{a}} - \mathbf{b}_{at} - \boldsymbol{\eta}_a) + \mathbf{g}_t \\
+&= \mathbf{R} \mathrm{Exp}(\delta \boldsymbol{\theta}) (\tilde{\mathbf{a}} - \mathbf{b}_a - \delta \mathbf{b}_a - \boldsymbol{\eta}_a ) + \mathbf{g} + \delta \mathbf{g} \\
+&\approx \mathbf{R} (\mathbf{I} + \delta \boldsymbol{\theta}^\wedge ) (\tilde{\mathbf{a}} - \mathbf{b}_a - \delta \mathbf{b}_a - \boldsymbol{\eta}_a) + \mathbf{g} + \delta \mathbf{g} \\
+&\approx \mathbf{R} \tilde{\mathbf{a}} - \mathbf{R} \mathbf{b}_a - \mathbf{R} \delta \mathbf{b}_a - \mathbf{R} \boldsymbol{\eta}_a + \mathbf{R} \delta \boldsymbol{\theta}^\wedge \tilde{\mathbf{a}} - \mathbf{R} \delta \boldsymbol{\theta}^\wedge \mathbf{b}_a + \mathbf{g} + \delta \mathbf{g} \\
+&= \mathbf{R} \tilde{\mathbf{a}} - \mathbf{R} \mathbf{b}_a - \mathbf{R} \delta \mathbf{b}_a - \mathbf{R} \boldsymbol{\eta}_a - \mathbf{R} \tilde{\mathbf{a}}^\wedge \delta \boldsymbol{\theta} + \mathbf{R} \mathbf{b}_a^\wedge \delta\boldsymbol{\theta} + \mathbf{g} + \delta \mathbf{g}.
+\end{aligned}
+++++
+
+세 번째 줄에서 네 번째 줄로 넘어갈 때는 latexmath:[\delta \boldsymbol{\theta}^\wedge]와 latexmath:[\delta \mathbf{b}_a], 그리고 latexmath:[\boldsymbol{\eta}_a]의 곱으로 생기는 2차 미소량을 무시해야 합니다. 네 번째 줄에서 다섯 번째 줄로 넘어갈 때는 외적 순서를 바꾸면 부호가 반전되는 성질을 이용했습니다. 한편 방정식의 우변은 다음과 같습니다.
+
+[stem]
+++++
+\dot{\mathbf{v}} + \delta \dot{\mathbf{v}} = \mathbf{R}(\tilde{\mathbf{a}} - \mathbf{b}_a) + \mathbf{g} + \delta \dot{\mathbf{v}}.
+++++
+
+위 두 식이 서로 같으므로 다음을 얻습니다.
+
+[stem]
+++++
+\delta \dot{\mathbf{v}} = - \mathbf{R}(\tilde{\mathbf{a}} - \mathbf{b}_a)^\wedge \delta \boldsymbol{\theta} - \mathbf{R} \delta \mathbf{b}_a - \mathbf{R} \boldsymbol{\eta}_a + \delta \mathbf{g}.
+++++
+
+이로써 latexmath:[\delta \mathbf{v}]의 운동학 모델을 유도했습니다. 여기서 주목할 점은 latexmath:[\boldsymbol{\eta}_a]가 영평균 백색 잡음이므로 임의의 회전 행렬을 곱해도 여전히 영평균 백색 잡음이라는 사실입니다. 게다가 latexmath:[\mathbf{R}^\top \mathbf{R} = \mathbf{I}]이므로 공분산 행렬도 변하지 않음을 쉽게 보일 수 있습니다(연습 문제로 남깁니다). 따라서 위 식은 다음과 같이 더 단순화할 수 있습니다.
+
+[stem]
+++++
+\delta \dot{\mathbf{v}} = - \mathbf{R}(\tilde{\mathbf{a}} - \mathbf{b}_a)^\wedge \delta \boldsymbol{\theta} - \mathbf{R} \delta \mathbf{b}_a - \boldsymbol{\eta}_a + \delta \mathbf{g}.
+++++
+
+이제 오차 변수의 연속 시간 운동학 방정식을 다음과 같이 정리할 수 있습니다.
+
+[[eq-eskf-error-cont]]
+[stem]
+++++
+\begin{aligned}
+\delta \dot{\mathbf{p}} &= \delta \mathbf{v}, \\
+\delta \dot{\mathbf{v}} &= - \mathbf{R}(\tilde{\mathbf{a}} - \mathbf{b}_a)^\wedge \delta \boldsymbol{\theta} - \mathbf{R} \delta \mathbf{b}_a - \boldsymbol{\eta}_a + \delta \mathbf{g}, \\
+\delta \dot{\boldsymbol{\theta}} &= -(\tilde{\boldsymbol{\omega}} - \mathbf{b}_g)^\wedge \delta \boldsymbol{\theta} - \delta \mathbf{b}_g - \boldsymbol{\eta}_g, \\
+\delta \dot{\mathbf{b}}_g &= \boldsymbol{\eta}_{bg}, \\
+\delta \dot{\mathbf{b}}_a &= \boldsymbol{\eta}_{ba}, \\
+\delta \dot{\mathbf{g}} &= \mathbf{0}.
+\end{aligned}
+++++
+
+==== 이산 시간 ESKF 운동학 방정식
+
+연속 시간 상태 방정식에서 이산 시간 상태 방정식을 유도하는 과정은 간단하므로 결과를 바로 제시하겠습니다. **명목 상태 변수**의 이산 시간 운동학 방정식은 다음과 같이 쓸 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{p}(t+\Delta t) &= \mathbf{p}(t) + \mathbf{v} \Delta t + \frac{1}{2} \left(\mathbf{R}(\tilde{\mathbf{a}}-\mathbf{b}_a) \right) \Delta t^2 + \frac{1}{2} \mathbf{g} \Delta t^2, \\
+\mathbf{v}(t+\Delta t) &= \mathbf{v}(t) + \mathbf{R} (\tilde{\mathbf{a}} - \mathbf{b}_a) \Delta t + \mathbf{g} \Delta t, \\
+\mathbf{R}(t+\Delta t) &= \mathbf{R}(t) \mathrm{Exp} \left( (\tilde{\boldsymbol{\omega}}-\mathbf{b}_g) \Delta t \right), \\
+\mathbf{b}_g(t+\Delta t) &= \mathbf{b}_g(t), \\
+\mathbf{b}_a(t+\Delta t) &= \mathbf{b}_a(t), \\
+\mathbf{g}(t+\Delta t) &= \mathbf{g}(t).
+\end{aligned}
+++++
+
+이 식은 <<eq-imu-discrete-prop,단기 적분 식>>에 바이어스 항과 중력 항을 추가해 얻은 것입니다. 세 번째 줄은 본질적으로 각속도 적분 공식입니다. **오차 상태**의 이산 형태는 **명목 상태**와 매우 비슷하지만, 각속도 부분에 특별히 주의해야 합니다.
+
+[[eq-eskf-motion-equation]]
+[stem]
+++++
+\begin{aligned}
+\delta \mathbf{p}(t+\Delta t) &= \delta \mathbf{p} + \delta \mathbf{v} \Delta t, \\
+\delta \mathbf{v}(t+\Delta t) &= \delta \mathbf{v} + \left( - \mathbf{R}(\tilde{\mathbf{a}} - \mathbf{b}_a)^\wedge \delta \boldsymbol{\theta} - \mathbf{R} \delta \mathbf{b}_a + \delta \mathbf{g} \right) \Delta t - \boldsymbol{\eta}_{v}, \\
+\delta \boldsymbol{\theta} (t+\Delta t) &= \mathrm{Exp}\left( -(\tilde{\boldsymbol{\omega}} - \mathbf{b}_g) \Delta t \right) \delta \boldsymbol{\theta} - \delta \mathbf{b}_g \Delta t - \boldsymbol{\eta}_{\theta}, \\
+\delta \mathbf{b}_g (t+\Delta t) &= \delta \mathbf{b}_g + \boldsymbol{\eta}_{bg}, \\
+\delta \mathbf{b}_a (t+\Delta t) &= \delta \mathbf{b}_a + \boldsymbol{\eta}_{ba}, \\
+\delta \mathbf{g} (t+\Delta t) &= \delta \mathbf{g}.
+\end{aligned}
+++++
+
+참고 사항은 다음과 같습니다.
+
+. 표기를 간결하게 하기 위해 우변 괄호 안의 latexmath:[(t)]는 생략했습니다.
+. 회전 부분의 적분은 <<eq-eskf-error-cont,연속 시간 오차 상태 식>>의 (c)식을 latexmath:[\delta \boldsymbol{\theta}]에 대한 미분 방정식으로 보고 풀면 되며, 풀이 과정은 각속도 적분과 유사합니다.
+. 잡음 항은 재귀식에 직접 참여하지 않으며 잡음 성분으로 따로 다루어야 합니다. 연속 시간 잡음 항은 확률 과정의 전력 스펙트럼 밀도로 볼 수 있고, 이산 시간 잡음 변수는 우리가 흔히 접하는 확률 변수입니다. 이 잡음 확률 변수들의 표준편차는 다음과 같이 쓸 수 있습니다.
++
+[stem]
+++++
+\sigma(\boldsymbol{\eta}_v) = \Delta t \sigma_a(k), \quad \sigma(\boldsymbol{\eta}_{\theta}) = \Delta t \sigma_{g}(k), \quad \sigma(\boldsymbol{\eta}_{bg}) = \sqrt{\Delta t} \sigma_{bg}, \quad \sigma(\boldsymbol{\eta}_{ba}) = \sqrt{\Delta t} \sigma_{ba},
+++++
++
+여기서 앞의 두 식의 latexmath:[\Delta t]는 적분 관계에서 비롯되며, 뒤의 두 식은 <<eq-imu-noise-relationship,이산 잡음 관계식>>과 일치합니다.
+
+여기까지 ESKF에서 IMU 전파 과정(칼만 필터의 상태 방정식에 해당)을 기술했습니다. 필터가 수렴하도록 보장하려면 칼만 필터를 보정해 줄 외부 관측이 필요하며, 이것이 바로 통합 항법입니다. 물론 통합 항법 기법에는 전통적인 EKF부터 이 절의 ESKF, 그리고 이후 장에서 다룰 사전 적분과 그래프 최적화 기법까지 다양한 방법이 있습니다(<<Wen2021>>). 이 절에서는 GNSS 관측값을 융합하는 사례를 통해 이러한 관측 데이터를 ESKF에 통합해 수렴하는 칼만 필터를 구성하는 방법을 보여 드리겠습니다. 책 뒷부분의 응용 장에서는 라이다 포인트 클라우드나 라이다 위치 추정 데이터를 융합하는 필터 해법도 소개할 것입니다.
+
+==== ESKF의 운동 과정
+
+위 논의를 바탕으로 ESKF의 운동 과정을 수식으로 정리할 수 있습니다. 오차 상태 변수 latexmath:[\delta \mathbf{x}]의 이산 시간 운동 방정식은 <<eq-eskf-motion-equation,이산 오차 상태 방정식>>에서 이미 제시했으며, 다음과 같이 표현할 수 있습니다.
+
+[stem]
+++++
+\delta \mathbf{x}_{k+1} = \mathbf{f} (\delta \mathbf{x}_{k}) + \mathbf{w}, \quad \mathbf{w} \sim \mathcal{N}(\mathbf{0}, \mathbf{Q}),
+++++
+
+여기서 latexmath:[\mathbf{w}]는 잡음 항입니다. 앞선 정의에 따르면 잡음 공분산 행렬 latexmath:[\mathbf{Q}]는 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{Q} = \mathrm{diag}\left(\mathbf{0}_3, \mathrm{Cov}(\boldsymbol{\eta}_v), \mathrm{Cov}(\boldsymbol{\eta}_{\theta}), \mathrm{Cov}(\boldsymbol{\eta}_{bg}), \mathrm{Cov}(\boldsymbol{\eta}_{ba}), \mathbf{0}_3\right),
+++++
+
+맨 앞과 맨 뒤의 영행렬은 위치 오차 방정식과 중력 오차 방정식 자체에는 잡음이 없기 때문에 나타납니다.
+
+EKF 표기와의 일관성을 유지하기 위해 운동 방정식의 선형화 형태를 구합니다.
+
+[stem]
+++++
+\delta \mathbf{x}(t+\Delta t) = \underbrace{\mathbf{f}(\delta \mathbf{x}(t))}_{=\mathbf{0}} + \mathbf{F} \delta \mathbf{x} + \mathbf{w},
+++++
+
+여기서 latexmath:[\mathbf{F}]는 상태 전이 야코비안 행렬입니다. <<eq-eskf-motion-equation,이산 오차 상태 방정식>>은 이미 명시적으로 선형화되어 있으므로 계수 행렬을 곧바로 추출할 수 있습니다(변수 순서에 유의하십시오).
+
+[stem]
+++++
+\mathbf{F} = \begin{bmatrix}
+\mathbf{I} & \mathbf{I} \Delta t & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} \\
+\mathbf{0} & \mathbf{I} & - \mathbf{R}(\tilde{\mathbf{a}} - \mathbf{b}_a)^\wedge \Delta t & \mathbf{0} & -\mathbf{R} \Delta t & \mathbf{I} \Delta t \\
+\mathbf{0} & \mathbf{0} & \mathrm{Exp}\left( -(\tilde{\boldsymbol{\omega}} - \mathbf{b}_g) \Delta t \right) & -\mathbf{I} \Delta t & \mathbf{0} & \mathbf{0} \\
+\mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{I} & \mathbf{0} & \mathbf{0} \\
+\mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{I} & \mathbf{0} \\
+\mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{I}
+\end{bmatrix}.
+++++
+
+이를 토대로 ESKF의 예측 과정을 구현합니다. 예측 과정은 다음 두 단계로 이루어집니다.
+
+* 명목 상태 예측(IMU 적분)
+* 오차 상태 예측
+
+[[eq-motion-eskf]]
+[stem]
+++++
+\begin{aligned}
+\delta \mathbf{x}_{\mathrm{pred}} &= \mathbf{F} \delta \mathbf{x}, \\
+\mathbf{P}_{\mathrm{pred}} &= \mathbf{F} \mathbf{P} \mathbf{F}^\top + \mathbf{Q}.
+\end{aligned}
+++++
+
+다만 ESKF의 오차 상태는 매 갱신 이후 latexmath:[\delta \mathbf{x} = \mathbf{0}]으로 리셋되므로 운동 방정식의 평균 부분(<<eq-motion-eskf,위 식>>의 첫 번째 식)은 큰 의미가 없습니다. 반면 공분산 부분은 전체 오차 추정치의 분포를 기술합니다. 직관적으로 운동 방정식에 더해지는 잡음 공분산 latexmath:[\mathbf{Q}]는 예측 과정에서 불확실성이 **증가**하는 것으로 해석할 수 있습니다.
+
+[[subsec-3-4-4]]
+==== ESKF의 갱신 과정
+
+앞 절에서는 ESKF의 운동 과정을 설명했습니다. 이제 갱신 과정을 살펴보겠습니다. 어떤 추상적인 센서가 관측 방정식 latexmath:[\mathbf{h}]를 통해 상태 변수의 관측값을 생성한다고 가정하면 다음과 같이 쓸 수 있습니다.
+
+[stem]
+++++
+\mathbf{z} = \mathbf{h}(\mathbf{x}) + \mathbf{v}, \quad \mathbf{v} \sim \mathcal{N}(\mathbf{0}, \mathbf{V}),
+++++
+
+여기서 latexmath:[\mathbf{z}]는 관측 데이터, latexmath:[\mathbf{v}]는 관측 잡음, latexmath:[\mathbf{V}]는 잡음 공분산 행렬입니다.footnote:[latexmath:[\mathbf{R}]은 이미 상태 변수(회전)로 사용하고 있으므로 여기서는 다른 기호를 사용합니다.]
+
+전통적인 EKF에서는 관측 방정식을 직접 선형화해 상태 변수에 대한 관측 방정식의 야코비안 행렬을 구한 뒤 칼만 필터를 갱신합니다. 반면 ESKF에서는 명목 상태 latexmath:[\mathbf{x}]와 오차 상태 latexmath:[\delta \mathbf{x}]의 추정치를 모두 가지고 있으며 오차 상태를 갱신하려 하므로, 오차 상태에 대한 관측 방정식의 야코비안 행렬을 계산해야 합니다.
+
+[stem]
+++++
+\mathbf{H} = \left. \frac{\partial \mathbf{h}}{\partial \delta \mathbf{x}} \right|_{\mathbf{x}_{\mathrm{pred}}},
+++++
+
+그런 다음 칼만 이득을 계산하고 오차 상태를 갱신합니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{K} &= \mathbf{P}_{\mathrm{pred}} \mathbf{H}^\top(\mathbf{H} \mathbf{P}_{\mathrm{pred}} \mathbf{H}^\top + \mathbf{V})^{-1}, \\
+\delta \mathbf{x} &= \mathbf{K} (\mathbf{z} - \mathbf{h}(\mathbf{x}_{\mathrm{pred}})), \\
+\mathbf{x} &= \mathbf{x}_{\mathrm{pred}} + \delta \mathbf{x}, \\
+\mathbf{P} &= (\mathbf{I} - \mathbf{K} \mathbf{H}) \mathbf{P}_{\mathrm{pred}}.
+\end{aligned}
+++++
+
+여기서 latexmath:[\mathbf{K}]는 칼만 이득, latexmath:[\mathbf{P}_{\mathrm{pred}}]는 예측 공분산 행렬, latexmath:[\mathbf{P}]는 갱신된 공분산 행렬입니다.
+
+대부분의 관측 데이터는 명목 상태에 대한 측정값입니다.footnote:[다만 어떤 경우에는 오차 상태에 대한 관측식을 직접 유도할 수 있어 이후 과정이 더 단순해집니다. 뒤에서 다룰 GNSS와 라이다 관측 모두 오차 상태의 직접 관측 방식을 사용합니다.] 이 경우 latexmath:[\mathbf{H}]는 연쇄 법칙(chain rule)으로 계산할 수 있습니다.
+
+[stem]
+++++
+\mathbf{H} = \frac{\partial \mathbf{h}}{\partial \mathbf{x}} \frac{\partial \mathbf{x}}{\partial \delta \mathbf{x}},
+++++
+
+첫 번째 항은 관측 방정식의 선형화가 필요하며, 두 번째 항은 상태 변수 정의에 따라 다음을 얻습니다.
+
+[stem]
+++++
+\frac{\partial \mathbf{x}}{\partial \delta \mathbf{x}} = \mathrm{diag}\left(\mathbf{I}_3, \mathbf{I}_3, \frac{\partial \mathrm{Log} (\mathbf{R}(\mathrm{Exp}(\delta \boldsymbol{\theta})))}{\partial \delta \boldsymbol{\theta}}, \mathbf{I}_3, \mathbf{I}_3, \mathbf{I}_3\right).
+++++
+
+다른 항들은 자명하지만, latexmath:[\delta \boldsymbol{\theta}]가 latexmath:[\mathbf{R}]의 우측 곱셈으로 정의되어 있으므로 회전 부분은 특별히 주의해야 합니다. 우측 BCH 공식을 사용하면 다음과 같습니다.
+
+[stem]
+++++
+\frac{\partial \mathrm{Log} (\mathbf{R}(\mathrm{Exp}(\delta \boldsymbol{\theta})))}{\partial \delta \boldsymbol{\theta}} = \mathbf{J}_r^{-1} (\mathbf{R}).
+++++
+
+마지막으로 각 변수에 시각을 나타내는 하첨자 latexmath:[k]를 붙일 수도 있지만, 위 식만으로도 의미가 충분히 명확하므로 생략하겠습니다. 이 공식들은 쿼터니언 표현을 사용해 유도할 수도 있으며 형태는 유사하지만 세부 사항이 더 복잡합니다(<<Sola2017>> 참고). 이 책에서는 latexmath:[\mathrm{SO}(3)]와 그 리 대수를 사용한 유도만 제시합니다.
+
+==== ESKF 오차 상태의 후처리
+
+예측과 갱신 과정을 마쳤다면 오차 상태 추정치가 보정된 상태입니다. 다음 단계는 이 오차 상태를 명목 상태에 반영한 뒤 ESKF를 리셋하는 것입니다. 병합 과정은 다음과 같이 간단히 표현됩니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{p}_{k+1} &= \mathbf{p}_k + \delta \mathbf{p}_k, \\
+\mathbf{v}_{k+1} &= \mathbf{v}_k + \delta \mathbf{v}_k, \\
+\mathbf{R}_{k+1} &= \mathbf{R}_k \mathrm{Exp}(\delta \boldsymbol{\theta}_k), \\
+\mathbf{b}_{g, k+1} &= \mathbf{b}_{g,k} + \delta \mathbf{b}_{g,k}, \\
+\mathbf{b}_{a, k+1} &= \mathbf{b}_{a,k} + \delta \mathbf{b}_{a,k}, \\
+\mathbf{g}_{k+1} &= \mathbf{g}_{k} + \delta \mathbf{g}_{k}.
+\end{aligned}
+++++
+
+일부 문헌에서는 이 연산을 상태 변수의 일반화된 덧셈 연산으로 정의합니다.
+
+[stem]
+++++
+\mathbf{x}_{k+1} = \mathbf{x}_k \oplus \delta \mathbf{x}_{k}.
+++++
+
+이 표기법은 전체 식을 간결하게 만들지만 가독성을 다소 해칩니다. 수식에 일반화된 덧셈/뺄셈 연산(특히 latexmath:[\oplus], latexmath:[\boxplus], latexmath:[\ominus], latexmath:[\boxminus] 등 서로 다른 정의)이 지나치게 많아지면 독자가 각각의 구체적인 의미를 빠르게 파악하기 어려워집니다. 따라서 이 책은 일반화된 덧셈 기호 대신 일반 덧셈을 이용해 각 상태 성분을 명시적으로 풀어 쓰는 방식을 선호합니다.
+
+ESKF 리셋은 평균 리셋과 공분산 리셋이라는 두 부분으로 구성됩니다. 평균 리셋은 간단히 다음과 같이 구현합니다.
+
+[stem]
+++++
+\delta \mathbf{x} = \mathbf{0}.
+++++
+
+그런데 평균이 리셋되었으므로, 기존에 latexmath:[\mathbf{x}_k]의 접공간에서 기술하던 공분산을 이제는 latexmath:[\mathbf{x}_{k+1}]의 접공간에서의 공분산으로 기술해야 합니다. 이 리셋은 주로 회전 성분에 영향을 주는 미묘한 차이를 만듭니다. 실제로 리셋 전에는 칼만 필터가 latexmath:[\mathbf{x}_{\mathrm{pred}}]의 접공간에서 가우시안 분포 latexmath:[\mathcal{N}(\delta \mathbf{x}, \mathbf{P})]를 기술했지만, 리셋 후에는 latexmath:[\mathbf{x}_{\mathrm{pred}} + \delta \mathbf{x}]에서 latexmath:[\mathcal{N}(0, \mathbf{P}_{\mathrm{reset}})]을 기술해야 합니다. 벡터 상태에 대해서는 두 표현이 동일하지만 회전 변수는 접공간의 원점이 달라지므로 수학적으로 구분해 주어야 합니다.
+
+리셋 전의 명목 회전 추정치를 latexmath:[\mathbf{R}_k], 오차 상태를 latexmath:[\delta \boldsymbol{\theta}], 칼만 필터의 증분 결과를 latexmath:[\delta \boldsymbol{\theta}_k]라고 하겠습니다.footnote:[여기서 latexmath:[\delta \boldsymbol{\theta}_k]는 이미 계산된 알려진 값이고, latexmath:[\delta \boldsymbol{\theta}]는 확률 변수입니다.] 리셋 후 명목 회전은 latexmath:[\mathbf{R}_k \mathrm{Exp}(\delta \boldsymbol{\theta}_k) = \mathbf{R}^{ + }]가 되며 오차 상태는 latexmath:[\delta \boldsymbol{\theta}^{ + }]가 됩니다. 오차 상태가 리셋되었으므로 당연히 latexmath:[\delta \boldsymbol{\theta}^{ + } = \mathbf{0}]이지만, 우리가 관심 있는 것은 값 자체가 아니라 latexmath:[\delta \boldsymbol{\theta}^{ + }]와 latexmath:[\delta \boldsymbol{\theta}] 사이의 선형 관계입니다. 실제 리셋 과정을 식으로 쓰면 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{R}^+ \mathrm{Exp}(\delta \boldsymbol{\theta}^+) = \mathbf{R}_k \mathrm{Exp}(\delta \boldsymbol{\theta}_k) \mathrm{Exp}(\delta \boldsymbol{\theta}^+) = \mathbf{R}_k \mathrm{Exp}(\delta \boldsymbol{\theta}).
+++++
+
+이를 정리하면 다음을 얻습니다.
+
+[stem]
+++++
+\mathrm{Exp}(\delta \boldsymbol{\theta}^+) = \mathrm{Exp}(-\delta \boldsymbol{\theta}_k) \mathrm{Exp}(\delta \boldsymbol{\theta}).
+++++
+
+여기서 latexmath:[\delta \boldsymbol{\theta}]는 작은 값이므로 선형화된 BCH 공식을 사용하면 다음을 얻습니다.
+
+[stem]
+++++
+\delta \boldsymbol{\theta}^+ = -\delta \boldsymbol{\theta}_k + \delta \boldsymbol{\theta} - \frac{1}{2} \delta \boldsymbol{\theta}_k^\wedge \delta \boldsymbol{\theta} + o((\delta \boldsymbol{\theta})^2).
+++++
+
+따라서 다음이 성립합니다.
+
+[stem]
+++++
+\frac{\partial \delta \boldsymbol{\theta}^+}{\partial \delta \boldsymbol{\theta}} \approx \mathbf{I} - \frac{1}{2} \delta \boldsymbol{\theta}_k^\wedge.
+++++
+
+이는 리셋 전후의 오차 상태가 회전 성분에서 작은 야코비안 행렬 latexmath:[\mathbf{J}_{\boldsymbol{\theta}} = \mathbf{I} - \frac{1}{2} \delta \boldsymbol{\theta}_k^\wedge]만큼 차이가 난다는 것을 보여 줍니다. 나머지 성분은 단위 행렬로 두고 전체 상태 차원으로 확장하면 완전한 야코비안은 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{J}_k = \mathrm{diag}(\mathbf{I}_3, \mathbf{I}_3, \mathbf{J}_{\boldsymbol{\theta}}, \mathbf{I}_3, \mathbf{I}_3, \mathbf{I}_3).
+++++
+
+그러므로 오차 상태 평균을 0으로 리셋할 때 공분산 행렬도 다음과 같이 선형 변환해 주어야 합니다.
+
+[stem]
+++++
+\mathbf{P}_{\mathrm{reset}} = \mathbf{J}_k \mathbf{P} \mathbf{J}_k^\top.
+++++
+
+다만 latexmath:[\delta \boldsymbol{\theta}_k]가 크지 않으므로 latexmath:[\mathbf{J}_k]는 단위 행렬에 매우 가깝습니다. 따라서 대부분의 문헌은 이 항을 별도로 처리하지 않고 직전에 추정한 latexmath:[\mathbf{P}] 행렬을 다음 시간 스텝의 출발값으로 그대로 사용합니다. 그럼에도 이 책에서 이 개념을 소개한 것은 이후 <<ch-08>>에서 이를 다시 깊이 다룰 예정이기 때문입니다. 이 문제의 실질적 의미는 **접공간 투영(tangent space projection)**, 즉 가우시안 분포를 한 접공간에서 다른 접공간으로 투영하는 것입니다. ESKF에서는 그 차이가 크지 않지만, 나중에 다룰 반복 확장 칼만 필터(IESKF)는 관측 과정에서 여러 번의 접공간 변환을 수반합니다. 이에 비해 ESKF는 리셋 시점에 단 한 번만 변환하므로 원리가 훨씬 단순합니다.
+
+=== ESKF 기반 통합 항법 구현
+
+이제 IMU와 GNSS 관측을 융합하는 ESKF를 실제로 구현해 보겠습니다. 이 절의 코드는 이후 시각화를 위해 결과를 텍스트 파일로 출력합니다. 구현 과정에서 마주치는 몇 가지 실무적 세부 사항도 함께 논의하겠습니다.
+
+==== ESKF 필터 구현
+
+먼저 ESKF 클래스를 정의합니다. 멤버 변수에는 명목 상태, 오차 상태, 공분산 행렬, 그리고 각종 센서 잡음 파라미터가 포함되어야 합니다.
+
+[source,cpp]
+.src/ch3/eskf.hpp
+----
+template <typename S = double>
+class ESKF {
+    /// 타입 정의
+    using SO3 = Sophus::SO3<S>;                     // 회전 타입
+    using VecT = Eigen::Matrix<S, 3, 1>;            // 벡터 타입
+    using Vec18T = Eigen::Matrix<S, 18, 1>;         // 18차원 벡터
+    using Mat3T = Eigen::Matrix<S, 3, 3>;           // 3x3 행렬
+    using MotionNoiseT = Eigen::Matrix<S, 18, 18>;  // 운동 잡음 타입
+    using OdomNoiseT = Eigen::Matrix<S, 3, 3>;      // 오도메트리 잡음 타입
+    using GnssNoiseT = Eigen::Matrix<S, 6, 6>;      // GNSS 잡음 타입
+    using Mat18T = Eigen::Matrix<S, 18, 18>;        // 18차원 공분산
+    using NavStateT = NavState<S>;                  // 전체 명목 상태 타입
+
+    /// 기타 생성자 및 멤버 함수 생략
+   private:
+    /// 멤버 변수
+    double current_time_ = 0.0;  // 현재 타임스탬프
+
+    /// 명목 상태
+    VecT p_ = VecT::Zero();
+    VecT v_ = VecT::Zero();
+    SO3 R_;
+    VecT bg_ = VecT::Zero();
+    VecT ba_ = VecT::Zero();
+    VecT g_{0, 0, -9.8};
+
+    /// 오차 상태
+    Vec18T dx_ = Vec18T::Zero();
+
+    /// 공분산 행렬
+    Mat18T cov_ = Mat18T::Identity();
+
+    /// 잡음 행렬
+    MotionNoiseT Q_ = MotionNoiseT::Zero();
+    OdomNoiseT odom_noise_ = OdomNoiseT::Zero();
+    GnssNoiseT gnss_noise_ = GnssNoiseT::Zero();
+
+    /// 플래그
+    bool first_gnss_ = true;  // 첫 번째 GNSS 데이터 여부
+
+    /// 설정 옵션
+    Options options_;
+};
+
+using ESKFD = ESKF<double>;
+using ESKFF = ESKF<float>;
+----
+
+앞선 유도에 따라 명목 상태는 위치, 속도, 회전, 바이어스, 중력을 포함하며, 오차 상태는 이에 대응하는 벡터 형태가 됩니다. 오차 상태 벡터는 18차원(3×6)이고 대응하는 공분산 행렬은 18×18 크기입니다. 사용자는 단정밀도 또는 배정밀도 ESKF 구현 중 선택할 수 있으며 성능 차이는 크지 않습니다. 템플릿 파라미터로 부동소수점 정밀도를 지정할 수 있도록 ESKF 클래스를 템플릿 클래스로 설계했습니다. 일부 ESKF 구현은 사용자가 변수 차원과 순서를 직접 정의할 수 있게 허용하기도 하지만, 템플릿화할 경우 클래스 구조가 훨씬 복잡해집니다(<<Hertzberg2013>> 참고). 이 책은 ``float``와 ``double``형 ESKF 클래스만 정의하며, 내부 타입은 ``using`` 선언으로 지정합니다.
+
+==== 예측 과정 구현
+
+다음으로 IMU 측정값에 기반해 현재 상태를 전파하는 ``Predict`` 함수를 구현합니다. 예측 과정은 명목 상태 변수를 갱신하고 공분산 행렬을 전파하는 단계로 구성됩니다. 구현 코드는 다음과 같습니다.
+
+[source,cpp]
+.src/ch3/eskf.hpp
+----
+template <typename S>
+bool ESKF<S>::Predict(const IMU& imu) {
+    assert(imu.timestamp_ >= current_time_);
+
+    double dt = imu.timestamp_ - current_time_;
+    if (dt > (5 * options_.imu_dt_) || dt < 0) {
+        // 유효하지 않은 시간 간격 (이전 정보가 없는 첫 번째 IMU 측정일 수 있음)
+        LOG(INFO) << "skip this imu because dt_ = " << dt;
+        current_time_ = imu.timestamp_;
+        return false;
+    }
+
+    // 명목 상태 전파
+    VecT new_p = p_ + v_ * dt + 0.5 * (R_ * (imu.acce_ - ba_)) * dt * dt + 0.5 * g_ * dt * dt;
+    VecT new_v = v_ + R_ * (imu.acce_ - ba_) * dt + g_ * dt;
+    SO3 new_R = R_ * SO3::exp((imu.gyro_ - bg_) * dt);
+
+    R_ = new_R;
+    v_ = new_v;
+    p_ = new_p;
+    // 나머지 상태 차원은 변경하지 않음
+
+    // 오차 상태 전파
+    // 운동 과정의 야코비안 행렬 F 계산
+    // F는 희소 행렬이지만 가독성을 위해 행렬 형태를 사용 (효율을 위해 블록별 개별 계산도 가능)
+    Mat18T F = Mat18T::Identity();                                                 // 주대각선
+    F.template block<3, 3>(0, 3) = Mat3T::Identity() * dt;                         // v에 대한 p의 미분
+    F.template block<3, 3>(3, 6) = -R_.matrix() * SO3::hat(imu.acce_ - ba_) * dt;  // theta에 대한 v의 미분
+    F.template block<3, 3>(3, 12) = -R_.matrix() * dt;                             // ba에 대한 v의 미분
+    F.template block<3, 3>(3, 15) = Mat3T::Identity() * dt;                        // g에 대한 v의 미분
+    F.template block<3, 3>(6, 6) = SO3::exp(-(imu.gyro_ - bg_) * dt).matrix();     // theta에 대한 theta의 미분
+    F.template block<3, 3>(6, 9) = -Mat3T::Identity() * dt;                        // bg에 대한 theta의 미분
+
+    // 평균 및 공분산 예측
+    dx_ = F * dx_;  // 갱신 후 dx_를 0으로 리셋하므로 사실 이 줄은 불필요하지만, 공분산 전파에는 F가 필요함
+    cov_ = F * cov_.eval() * F.transpose() + Q_;
+    current_time_ = imu.timestamp_;
+    return true;
+}
+----
+
+여기서는 전체 latexmath:[\mathbf{F}] 행렬을 명시적으로 구성하고 행렬 연산으로 공분산 행렬을 갱신했습니다. 계산 효율을 높이기 위해 각 상태 변수별로 희소 행렬 블록을 따로 계산할 수도 있습니다.
+
+예측 과정은 본질적으로 IMU 측정값으로 명목 상태를 전파하는 일이며, 동시에 공분산 행렬에 운동 잡음을 더해 직관적으로 불확실성이 **확장**되게 만듭니다. 관측 단계에서 오차 상태를 0으로 리셋하므로 latexmath:[\mathbf{F}]의 값과 무관하게 latexmath:[\mathbf{F} \delta \mathbf{x}]는 자연스럽게 0이 되며, 따라서 오차 상태 평균 갱신 줄은 건너뛰어도 됩니다.
+
+운동 과정은 IMU 측정에 의해 트리거되므로 높은 주파수로 호출할 수 있고, 이를 통해 고주파 예측 포즈를 출력할 수 있습니다.
+
+==== RTK 관측 과정 구현
+
+다음으로 GNSS 관측 방정식을 구현하는 방법을 살펴보겠습니다. 여기서는 RTK가 위치와 자세를 모두 포함한 6자유도 관측값을 제공한다고 가정합니다. 참고로 단일 안테나 해는 이 방식으로 처리할 수 없으며 3자유도 관측 정보로 다루어야 합니다.
+
+관측 방정식의 추상 형태는 latexmath:[\mathbf{y} = \mathbf{h}(\mathbf{x})]입니다. 앞의 <<subsec-3-4-4>>에서 일반적인 관측 모델을 소개했습니다. 차량 UTM 좌표로 변환된 GNSS 관측값은 현재의 latexmath:[\mathbf{R}]과 latexmath:[\mathbf{p}]에 대한 관측으로 직접 취급할 수 있습니다. 어느 시점의 관측값을 latexmath:[\mathbf{R}_{\mathrm{gnss}}, \mathbf{p}_{\mathrm{gnss}}]라 두고 관측 방정식과 칼만 이득을 유도하겠습니다. 핵심 포인트는 다음과 같습니다.
+
+. 듀얼 안테나 구성에서는 두 GNSS 수신기로 차량 자세를 결정합니다. 하지만 한쪽 GNSS는 정상이고 다른 쪽이 실패해 위치 관측은 유효하지만 헤딩은 유효하지 않은 경우가 생길 수 있습니다. 여기서는 위치와 자세가 모두 유효한 관측값만 사용합니다.
+. latexmath:[\mathbf{R}]에 대한 GNSS 관측은 오차 상태 latexmath:[\delta \boldsymbol{\theta}]에 대한 직접 관측으로 표현할 수 있어, 연쇄 법칙 유도를 생략하고 선형화 과정을 단순화할 수 있습니다.
+. GNSS의 UTM 좌표는 보통 숫자가 매우 크므로 수치 정밀도를 유지하기 위해 첫 번째 유효 GNSS 관측값을 원점으로 삼아 차감합니다. 이렇게 하면 ESKF와 시각화 좌표가 원점 근처에 머물러 플로팅·시각화 소프트웨어에서 과도한 유효 자릿수로 인한 문제를 피할 수 있습니다.
+
+두 번째 포인트를 좀 더 자세히 살펴보겠습니다. GNSS 회전 관측 방정식은 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{R}_{\mathrm{gnss}} = \mathbf{R} \mathrm{Exp}(\delta \boldsymbol{\theta}),
+++++
+
+여기서 latexmath:[\mathbf{R}]은 명목 상태이고 latexmath:[\delta \boldsymbol{\theta}]는 오차 상태입니다. 관측 시점에 latexmath:[\mathbf{R}]은 고정되어 있으므로 latexmath:[\mathbf{R}_{\mathrm{gnss}}]를 latexmath:[\delta \boldsymbol{\theta}]의 직접 관측값으로 취급할 수 있습니다. 식을 변형하면 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{z}_{\delta \boldsymbol{\theta}} = \mathbf{h}(\delta \boldsymbol{\theta}) = \mathrm{Log} \left(\mathbf{R}^\top \mathbf{R}_{\mathrm{gnss}} \right).
+++++
+
+여기서 latexmath:[\mathbf{z}_{\delta \boldsymbol{\theta}}]는 latexmath:[\delta \boldsymbol{\theta}]를 직접 관측하므로 야코비안은 단위 행렬이 됩니다.
+
+[stem]
+++++
+\frac{\partial \mathbf{z}_{\delta \boldsymbol{\theta}}}{\partial \delta \boldsymbol{\theta}} = \mathbf{I}.
+++++
+
+이처럼 명목 상태에서 오차 상태로의 변환을 피할 수 있습니다. 이때 ESKF의 이노베이션(innovation) 항 latexmath:[\mathbf{z} - \mathbf{h}(\mathbf{x})]는 다양체 형태로 써야 합니다.
+
+[stem]
+++++
+\mathbf{z} - \mathbf{h}(\mathbf{x}) = [\mathbf{p}_{\mathrm{gnss}} - \mathbf{p}, \ \mathrm{Log}(\mathbf{R}^\top \mathbf{R}_{\mathrm{gnss}})]^\top.
+++++
+
+예측 이후 latexmath:[\delta \boldsymbol{\theta}]는 계속 0이므로 latexmath:[\mathbf{h}(\mathbf{x})]의 회전 부분은 0으로 취급하고 병진 부분은 표준 정의를 따릅니다. 이 6차원 이노베이션으로 시스템 상태를 갱신합니다.
+
+[stem]
+++++
+\mathbf{x} = \mathbf{x}_{\mathrm{pred}} + \mathbf{K} (\mathbf{z} - \mathbf{h}(\mathbf{x})).
+++++
+
+회전 갱신에는 반드시 다양체 기법을 사용해야 한다는 점에 유의하십시오.
+
+병진 부분은 매우 직관적입니다.
+
+[stem]
+++++
+\mathbf{p}_{\mathrm{gnss}} = \mathbf{p} + \delta \mathbf{p}.
+++++
+
+따라서 병진 부분의 야코비안도 단위 행렬입니다.
+
+[stem]
+++++
+\frac{\partial \mathbf{p}_{\mathrm{gnss}}}{\partial \delta \mathbf{p}} = \mathbf{I}_{3 \times 3}.
+++++
+
+ESKF 클래스에서는 나중에 재사용할 수 있도록 latexmath:[\mathrm{SE}(3)] 관측 함수를 정의하고 GNSS 측정값을 latexmath:[\mathrm{SE}(3)] 관측으로 변환해 호출합니다.
+
+[source,cpp]
+.src/ch3/eskf.hpp
+----
+template <typename S>
+bool ESKF<S>::ObserveGps(const GNSS& gnss) {
+    /// GNSS 관측 보정
+    assert(gnss.unix_time_ >= current_time_);
+
+    if (first_gnss_) {
+        R_ = gnss.utm_pose_.so3();
+        p_ = gnss.utm_pose_.translation();
+        first_gnss_ = false;
+        current_time_ = gnss.unix_time_;
+        return true;
+    }
+
+    assert(gnss.heading_valid_);
+    ObserveSE3(gnss.utm_pose_, options_.gnss_pos_noise_, options_.gnss_ang_noise_);
+    current_time_ = gnss.unix_time_;
+
+    return true;
+}
+
+template <typename S>
+bool ESKF<S>::ObserveSE3(const SE3& pose, double trans_noise, double ang_noise) {
+    /// 회전과 병진을 모두 포함한 SE(3) 관측
+    /// p와 R을 관측하며 H는 6x18 (나머지 원소는 0)
+    Eigen::Matrix<S, 6, 18> H = Eigen::Matrix<S, 6, 18>::Zero();
+    H.template block<3, 3>(0, 0) = Mat3T::Identity();  // 위치 부분
+    H.template block<3, 3>(3, 6) = Mat3T::Identity();  // 회전 부분
+
+    // 칼만 이득 계산 및 갱신
+    Vec6d noise_vec;
+    noise_vec << trans_noise, trans_noise, trans_noise, ang_noise, ang_noise, ang_noise;
+
+    Mat6d V = noise_vec.asDiagonal();
+    Eigen::Matrix<S, 18, 6> K = cov_ * H.transpose() * (H * cov_ * H.transpose() + V).inverse();
+
+    // 상태 및 공분산 갱신
+    Vec6d innov = Vec6d::Zero();
+    innov.template head<3>() = (pose.translation() - p_);          // 병진
+    innov.template tail<3>() = (R_.inverse() * pose.so3()).log();  // 회전
+
+    dx_ = K * innov;
+    cov_ = (Mat18T::Identity() - K * H) * cov_;
+
+    UpdateAndReset();
+    return true;
+}
+
+void UpdateAndReset() {
+    p_ += dx_.template block<3, 1>(0, 0);
+    v_ += dx_.template block<3, 1>(3, 0);
+    R_ = R_ * SO3::exp(dx_.template block<3, 1>(6, 0));
+
+    if (options_.update_bias_gyro_) {
+        bg_ += dx_.template block<3, 1>(9, 0);
+    }
+
+    if (options_.update_bias_acce_) {
+        ba_ += dx_.template block<3, 1>(12, 0);
+    }
+
+    g_ += dx_.template block<3, 1>(15, 0);
+
+    ProjectCov();
+    dx_.setZero();
+}
+----
+
+독자 여러분께서는 코드 구현과 수학적 유도 결과가 정확히 일치하는지 확인해 보실 수 있습니다. 시각적으로 보면 관측 단계에서 RTK 측정값은 주로 칼만 이득을 통해 오차 상태에 영향을 미칩니다. 일부 ESKF 구현에서는 칼만 이득을 튜닝해 상태 갱신에 미치는 RTK의 영향력을 조절하기도 합니다.
+
+==== ESKF 시스템의 초기화
+
+이제 전체 ESKF를 실제로 동작시켜 보겠습니다. 여기서는 몇 가지 구현상의 세부 사항을 마주치게 됩니다. 예를 들어 ESKF는 IMU 바이어스나 초기 중력 방향 같은 초기 조건을 알아야 하며, RTK 처리 함수는 초기 명목 상태를 정하기 위해 유효한 측정값이 들어올 때까지 기다려야 합니다. 전통적인 통합 항법 시스템에서 가장 흔히 쓰이는 방식은 **정적 초기화(static initialization)**입니다.
+
+정적 초기화는 일정 시간 동안 IMU를 정지 상태로 두는 방식입니다. 이 정지 구간 동안 물체가 움직이지 않으므로 다음 가정이 합리적으로 성립합니다.
+
+* 자이로스코프 측정값에는 바이어스만 반영됩니다.
+* 가속도계 측정값에는 바이어스와 중력이 함께 반영됩니다.
+
+이러한 파라미터를 추정하는 정적 초기화 절차는 다음과 같습니다.
+
+. 정해진 시간(프로그램에서는 10초로 설정) 동안 IMU를 정지 상태로 유지합니다. 정지 여부는 양쪽 바퀴의 휠 속도(사용 가능한 경우)가 임계값 미만인지 확인해 판별합니다. 휠 속도 측정값이 없을 때는 차량이 정지해 있다고 바로 가정해 관련 변수를 추정할 수 있습니다.
+. 정지 구간 동안의 자이로스코프와 가속도계 측정값 평균을 계산하고 각각 latexmath:[\bar{\mathbf{d}}_{\mathrm{gyr}}, \bar{\mathbf{d}}_{\mathrm{acc}}]로 표기합니다.
+. 회전이 발생하지 않으므로 자이로스코프 바이어스는 latexmath:[\mathbf{b}_{g} = \bar{\mathbf{d}}_{\mathrm{gyr}}]로 추정할 수 있습니다.
+. 가속도계 측정 모델은 다음과 같습니다.
++
+[stem]
+++++
+\tilde{\mathbf{a}} = \mathbf{R}^\top (\mathbf{a} - \mathbf{g}) + \mathbf{b}_a + \boldsymbol{\eta}_a.
+++++
++
+실제 가속도가 0이고 회전을 latexmath:[\mathbf{R} = \mathbf{I}]로 두면footnote:[이 시스템에서는 초기 중력 방향을 추정하므로 차량 자세를 latexmath:[\mathbf{I}]로 취급할 수 있으며, 중력이 반드시 latexmath:[-Z]축으로 수직하게 향하지 않을 수 있습니다. 일부 문헌은 중력 방향을 고정하고 초기 상태가 불확실하다고 가정하는데, 이 경우 유도가 조금 더 복잡해집니다.] 가속도계는 실제로 latexmath:[\mathbf{b}_a - \mathbf{g}]를 측정하게 됩니다. 여기서 latexmath:[\mathbf{b}_a]는 작고 latexmath:[\mathbf{g}]의 크기는 일정하다고 볼 수 있으므로, 방향이 latexmath:[-\bar{\mathbf{d}}_{\mathrm{acc}}]이고 크기가 9.8인 벡터를 **중력 벡터**로 취합니다. 이 단계에서 중력 방향이 결정됩니다.
+. 이제 해당 구간의 가속도계 측정값에서 중력을 제거하고 latexmath:[\bar{\mathbf{d}}_{\mathrm{acc}}]를 다시 계산합니다.
+. latexmath:[\mathbf{b}_a = \bar{\mathbf{d}}_{\mathrm{acc}}]로 설정합니다.
+. 동시에 바이어스가 일정하다고 가정하고 자이로스코프와 가속도계의 측정 분산을 추정합니다. 이 분산 값은 ESKF의 잡음 파라미터로 활용할 수 있습니다.
+
+==== 정적 초기화 구현
+
+다음은 정적 초기화의 구현 코드입니다.
+
+[source,cpp]
+.src/ch3/static_imu_init.cc
+----
+class StaticIMUInit {
+   public:
+    struct Options {
+        double init_time_seconds_ = 10.0;            // 정지 유지 시간
+        int init_imu_queue_max_size_ = 2000;         // 초기화용 IMU 큐 최대 크기
+        int static_odom_pulse_ = 5;                  // 정지 상태의 휠 속도 잡음 기준
+        double max_static_gyro_var = 0.2;            // 정지 상태 자이로 측정 분산 상한
+        double max_static_acce_var = 0.05;           // 정지 상태 가속도계 측정 분산 상한
+        double gravity_norm_ = 9.81;                 // 중력 크기
+        bool use_speed_for_static_checking_ = true;  // 정지 확인에 odom 사용 여부 (일부 데이터셋은 odom 미포함)
+    };
+
+    /// 생성자
+    StaticIMUInit(Options options) : options_(options) {}
+
+    /// IMU 데이터 추가
+    bool AddIMU(const IMU& imu);
+    /// 휠 속도 데이터 추가
+    bool AddOdom(const Odom& odom);
+
+    /// 초기화 성공 여부 확인
+    bool InitSuccess() const { return init_success_; }
+
+    /// 공분산, 바이어스, 중력 획득
+    Vec3d GetCovGyro() const { return cov_gyro_; }
+    Vec3d GetCovAcce() const { return cov_acce_; }
+    Vec3d GetInitBg() const { return init_bg_; }
+    Vec3d GetInitBa() const { return init_ba_; }
+    Vec3d GetGravity() const { return gravity_; }
+
+   private:
+    /// 시스템 초기화 시도
+    bool TryInit();
+
+    Options options_;                 // 설정 옵션
+    bool init_success_ = false;       // 초기화 성공 여부
+    Vec3d cov_gyro_ = Vec3d::Zero();  // 자이로 측정 잡음 공분산 (초기화 중 추정)
+    Vec3d cov_acce_ = Vec3d::Zero();  // 가속도계 측정 잡음 공분산 (초기화 중 추정)
+    Vec3d init_bg_ = Vec3d::Zero();   // 초기 자이로 바이어스
+    Vec3d init_ba_ = Vec3d::Zero();   // 초기 가속도계 바이어스
+    Vec3d gravity_ = Vec3d::Zero();   // 중력
+    bool is_static_ = false;          // 차량 정지 여부 플래그
+    std::deque<IMU> init_imu_deque_;  // 초기화용 데이터 큐
+    double current_time_ = 0.0;       // 현재 시각
+    double init_start_time_ = 0.0;    // 초기 정지 시작 시각
+};
+
+bool StaticIMUInit::TryInit() {
+    if (init_imu_deque_.size() < 10) {
+        return false;
+    }
+
+    // 평균과 분산 계산
+    Vec3d mean_gyro, mean_acce;
+    math::ComputeMeanAndCovDiag(init_imu_deque_, mean_gyro, cov_gyro_, [](const IMU& imu) { return imu.gyro_; });
+    math::ComputeMeanAndCovDiag(init_imu_deque_, mean_acce, cov_acce_, [this](const IMU& imu) { return imu.acce_; });
+
+    // 가속도계 평균의 반대 방향과 중력 크기를 이용해 중력 벡터 계산
+    gravity_ = -mean_acce / mean_acce.norm() * options_.gravity_norm_;
+
+    // 가속도계 공분산 재계산
+    math::ComputeMeanAndCovDiag(init_imu_deque_, mean_acce, cov_acce_,
+                                [this](const IMU& imu) { return imu.acce_ + gravity_; });
+
+    // IMU 잡음 검사
+    if (cov_gyro_.norm() > options_.max_static_gyro_var) {
+        LOG(ERROR) << "Gyro measurement noise too large" << cov_gyro_.norm() << " > " << options_.max_static_gyro_var;
+        return false;
+    }
+
+    if (cov_acce_.norm() > options_.max_static_acce_var) {
+        LOG(ERROR) << "Accelerometer measurement noise too large" << cov_acce_.norm() << " > " << options_.max_static_acce_var;
+        return false;
+    }
+
+    // 측정 잡음과 바이어스 추정
+    init_bg_ = mean_gyro;
+    init_ba_ = mean_acce;
+
+    LOG(INFO) << "IMU initialization successful, init time= " << current_time_ - init_start_time_ << ", bg = " << init_bg_.transpose()
+              << ", ba = " << init_ba_.transpose() << ", gyro sq = " << cov_gyro_.transpose()
+              << ", acce sq = " << cov_acce_.transpose() << ", grav = " << gravity_.transpose()
+              << ", norm: " << gravity_.norm();
+    LOG(INFO) << "mean gyro: " << mean_gyro.transpose() << " acce: " << mean_acce.transpose();
+    init_success_ = true;
+    return true;
+}
+----
+
+이 코드는 주로 수학 라이브러리의 평균 및 공분산 계산 함수를 호출합니다.
+
+[source,cpp]
+.src/common/math_utils.h
+----
+/**
+ * 컨테이너 내 데이터의 평균과 대각 공분산 계산
+ * @tparam C       컨테이너 타입
+ * @tparam D       결과 타입
+ * @tparam Getter  컨테이너 원소를 입력받아 D 타입을 반환하는 데이터 접근자 함수
+ */
+template <typename C, typename D, typename Getter>
+void ComputeMeanAndCovDiag(const C& data, D& mean, D& cov_diag, Getter&& getter) {
+    size_t len = data.size();
+    assert(len > 1);
+    mean = std::accumulate(data.begin(), data.end(), D::Zero().eval(),
+                           [&getter](const D& sum, const auto& data) -> D { return sum + getter(data); }) / len;
+    cov_diag = std::accumulate(data.begin(), data.end(), D::Zero().eval(),
+                               [&mean, &getter](const D& sum, const auto& data) -> D {
+                                   return sum + (getter(data) - mean).cwiseAbs2().eval();
+                               }) / (len - 1);
+}
+----
+
+데이터 필드가 Eigen 형식으로 저장되어 있기만 하면 이 함수로 어떤 컨테이너의 지정된 필드에 대해서도 평균과 대각 공분산을 계산할 수 있습니다. 람다 함수로 사용자 지정 필드에 접근하고 템플릿 타입을 사용해 호환성을 높였으므로, 다양한 저장 형태(``std::vector``, ``std::deque`` 등)와 서로 다른 필드 타입에 모두 적용할 수 있습니다. 이 예제에서는 IMU 데이터 큐의 자이로스코프 및 가속도계 측정값에 이 함수를 호출하여 평균과 분산을 추정하고, 이 정보를 ESKF 초기화 과정에서 사용합니다.
+
+==== ESKF 실행
+
+이제 ESKF를 직접 실행해 보겠습니다. 텍스트 파일에 기록된 센서 데이터를 읽고 콜백 함수로 처리한 뒤, 갱신 이후 ESKF의 상태를 결과 파일로 출력합니다. 이때 다음 몇 가지 논리적 관계를 처리해야 합니다.
+
+. 먼저 정적 초기화 방식은 바이어스와 중력 방향을 추정하기 위해 일정 기간의 IMU 측정값이 필요합니다. 이 기간 동안 ESKF는 RTK 데이터를 처리하지 않습니다. 초기화에 성공하면 초기 바이어스와 잡음 파라미터를 ESKF에 전달합니다.
+. 한편 ESKF는 지도 원점과 초기 명목 상태 값을 결정하기 위해 첫 번째 유효한 RTK 측정값도 필요합니다. 차량의 초기 월드 위치와 자세가 원점이 아닐 수 있기 때문입니다. IMU 초기화는 완료되었지만 아직 첫 RTK를 받지 못했다면 ESKF는 이후 들어오는 IMU 측정값을 처리하지 않습니다.
+. ESKF가 정상적으로 동작할 때는 예측된 명목 상태와 관측 후 명목 상태를 모두 파일에 기록하고 그래픽 인터페이스로 전송합니다.
+
+[source,cpp]
+.src/ch3/run_eskf_gins.cc
+----
+/// 플래그 및 콜백 함수 설정
+bool first_gnss_set = false;
+Vec3d origin = Vec3d::Zero();
+
+io.SetIMUProcessFunc([&](const sad::IMU& imu) {
+    /// IMU 처리 함수
+    if (!imu_init.InitSuccess()) {
+        imu_init.AddIMU(imu);
+        return;
+    }
+
+    /// IMU 초기화 필요
+    if (!imu_inited) {
+        // 초기 바이어스를 읽고 ESKF 설정
+        sad::ESKFD::Options options;
+        // 초기화기가 추정한 잡음 적용
+        options.gyro_var_ = sqrt(imu_init.GetCovGyro()[0]);
+        options.acce_var_ = sqrt(imu_init.GetCovAcce()[0]);
+        eskf.SetInitialConditions(options, imu_init.GetInitBg(), imu_init.GetInitBa(), imu_init.GetGravity());
+        imu_inited = true;
+        return;
+    }
+
+    if (!gnss_inited) {
+        /// 유효한 RTK 데이터 대기
+        return;
+    }
+
+    /// GNSS 수신 이후 예측 시작
+    eskf.Predict(imu);
+
+    /// Predict가 ESKF를 갱신하므로 이제 데이터를 전송할 수 있음
+    auto state = eskf.GetNominalState();
+    ui->UpdateNavState(state);
+
+    /// 플로팅을 위한 데이터 기록
+    save_result(fout, state);
+
+    usleep(1e3);
+})
+.SetGNSSProcessFunc([&](const sad::GNSS& gnss) {
+    /// GNSS 처리 함수
+    if (!imu_inited) {
+        return;
+    }
+
+    sad::GNSS gnss_convert = gnss;
+    if (!sad::ConvertGps2UTM(gnss_convert, antenna_pos, FLAGS_antenna_angle) || !gnss_convert.heading_valid_) {
+        return;
+    }
+
+    /// 원점 오프셋 제거
+    if (!first_gnss_set) {
+        origin = gnss_convert.utm_pose_.translation();
+        first_gnss_set = true;
+    }
+    gnss_convert.utm_pose_.translation() -= origin;
+
+    // EKF 통합에는 유효한 RTK 헤딩이 필요함
+    eskf.ObserveGps(gnss_convert);
+
+    auto state = eskf.GetNominalState();
+    ui->UpdateNavState(state);
+    save_result(fout, state);
+
+    gnss_inited = true;
+})
+.SetOdomProcessFunc([&imu_init](const sad::Odom& odom) {
+    /// Odom 처리 함수 (이 장에서는 초기화에만 사용)
+    imu_init.AddOdom(odom);
+})
+.Go();
+----
+
+이제 이 프로그램을 컴파일하고 실행해 보겠습니다. ``gflags``를 사용해 실행할 텍스트 파일을 지정할 수 있습니다.
+
+[source,bash]
+.터미널 입력
+----
+bin/run_eskf_gins --txt_path ./data/ch3/10.txt
+----
+
+프로그램은 <<fig-ch3-eskf-gins-ui>>와 같이 실시간 필터 상태를 표시합니다. 오른쪽 패널에서는 ESKF가 실시간으로 추정한 IMU 바이어스와 월드 좌표계 및 바디 좌표계에서의 차량 속도도 확인할 수 있습니다. 독자 여러분께서는 다음 현상들을 눈여겨보시기 바랍니다.
+
+. 먼저 ESKF는 예측과 갱신 때마다 사전 정보를 반영하므로, 양호한 RTK와 IMU 데이터가 주어질 때 비교적 매끄러운 궤적을 생성합니다. UI에서 궤적을 확대해 개별 데이터 포인트를 직접 살펴보실 수 있습니다.
+. 바디 좌표계 속도는 주로 양의 X축 방향이어서 실제 차량의 전진 주행과 일치합니다. 반면 월드 좌표계 속도는 X, Y 성분을 모두 가집니다.
+. RTK 품질이 나쁜 구간에서는 관측이 사라져 위치 추정치가 빠르게 발산합니다. RTK가 복구되면 위치는 다시 RTK 궤적으로 수렴합니다.
+. 이 구현은 헤딩이 유효하기만 하면 RTK를 무조건 신뢰합니다. 그러나 실제 RTK 데이터에는 지터(jitter)와 이상치(outlier)가 포함될 수 있어 ESKF 출력 궤적에도 상응하는 흔들림이 나타납니다.
+
+프로그램 실행이 끝나면 ESKF 상태 변수가 ``data/ch3/gins.txt``에 저장됩니다. 플로팅 스크립트로 2D 궤적을 시각화하면 <<fig-eskf-traj>>와 같습니다.
+
+[source,bash]
+.터미널 명령
+----
+python3 scripts/plot_ch3_state.py ./data/ch3/gins.txt
+----
+
+[[fig-ch3-eskf-gins-ui]]
+.ESKF 통합 항법의 실시간 실행 결과
+image::ins-ch3-eskf-gins-ui.png[ESKF 통합 항법의 실시간 실행 결과]
+
+[[fig-eskf-traj]]
+.ESKF 추정 상태 변수. 왼쪽: 2D 궤적; 오른쪽 상단: 쿼터니언 상태; 오른쪽 하단: 월드 좌표계에서의 속도 상태
+image::ins-eskf-traj-out.png[ESKF 추정 상태 변수]
+
+<<fig-gnss-traj>>와 비교해 보면 전반적으로 비슷한 형태이지만 RTK 각도가 유효하지 않았던 구간에서 발산이 나타나는 것을 볼 수 있습니다. 실제 시스템에서는 RTK 위치가 유효하고 헤딩만 유효하지 않을 때 ESKF가 추정한 각도를 사용해 차량 위치를 계산할 수도 있습니다. 이 부분은 연습 문제로 남겨 두겠습니다.
+
+ESKF에 관한 실험적 관찰 몇 가지를 정리해 보겠습니다.
+
+. 이 ESKF 구현은 IMU-GNSS 융합을 보여 주며 GNSS 관측과 비슷한 수준의 결과를 냅니다. ESKF가 정상 동작할 때는 IMU 예측 포즈를 더 높은 주파수로 출력할 수 있습니다. ESKF 프레임워크에는 다른 관측 소스도 통합할 수 있으며, 관측 모델이 획일적일 필요 없이 선형화만 가능하면 됩니다. 예를 들어 뒤에서는 이론적 토대는 같지만 잡음 특성이 다른 라이다 관측을 통합하게 됩니다(약결합). 반대로 라이다 포인트 클라우드 잔차나 시각 특징점 재투영 오차를 직접 통합하면 강결합이 됩니다.
+. ESKF의 수렴을 유지하려면 지속적인 GNSS 관측이 필요합니다. GNSS가 장시간 끊기면 IMU 예측은 단독 IMU 적분과 마찬가지로 발산합니다. GNSS 관측은 본질적으로 속도와 바이어스 상태를 고정해 이들을 관측 가능(observable)하게 만듭니다(<<Vidal-Calleja2007>>). 이론적으로 중요하지만 여기서는 추정기의 관측 가능성을 엄밀하게 다루지는 않겠습니다.
+. 아직 GNSS 이상치는 처리하지 않았습니다. 실제 GNSS는 신호를 잃거나 그럴듯하지만 잘못된 위치를 보고할 수 있습니다. ESKF의 예측-갱신 주기가 IMU-GNSS 통합을 부드럽게 만들어 주긴 하지만, 걸러지지 않은 이상치는 필터 상태를 심각하게 망가뜨릴 수 있습니다. 이노베이션 검사나 위치 잔차로 이상치를 거부할 수도 있으나, RTK 오류와 필터 자체의 오류를 구분하는 일은 여전히 까다롭습니다. 이후 배울 그래프 최적화 방식은 이상치 제거를 더 효과적으로 처리할 수 있습니다.
+. 그래프 최적화에 익숙한 독자라면 ESKF의 운동/관측 모델과 최적화 접근법을 비교해 볼 수 있습니다. 둘은 비슷한 점이 많지만 구현 방식이 다릅니다. ESKF 갱신은 본질적으로 과거 관측을 현재 상태의 사전 정보(prior)로 주변화(marginalization)하는 과정입니다. 즉, 평균 latexmath:[\mathbf{x}]와 공분산 latexmath:[\mathbf{P}]가 다음 단계의 사전 정보가 되어 필터링 과정을 매끄럽게 만듭니다. 일반적인 그래프 최적화에는 이처럼 명시적인 사전 정보가 없으므로, 이 차이를 다루는 일이 알고리즘적으로 매우 중요해집니다. 다음 <<ch-04>>에서 더 깊은 이해를 위해 그래프 최적화 관점으로 이 주제를 다시 살펴보겠습니다.
+
+==== 속도 관측
+
+GINS 시스템에서 RTK 관측을 장시간 사용할 수 없으면 ESKF가 순수 IMU 적분 모드로 퇴화해 위치 추정치가 빠르게 발산하는 것을 확인했습니다. 이 발산은 주로 속도 관측이 없기 때문에 발생합니다. 속도 발산을 억제할 방법이 있을까요? 가장 일반적인 접근은 차량의 속도 센서를 추가하는 것입니다. 속도 측정값은 주로 **모터 RPM**이나 **휠 엔코더(wheel encoder)**에서 얻습니다. 대부분의 바퀴형 로봇에는 자체 속도를 측정하고 국소 이동을 추론하기 위한 엔코더가 달려 있습니다. 경우에 따라 모터 RPM이나 스로틀 같은 하위 계측값을 사용해 로봇 속도를 파악하기도 합니다. 이 속도 관측값을 IMU와 결합하면 국소 **추측 항법(dead reckoning)**이 가능하며, ESKF에 속도 관측으로 직접 통합할 수도 있습니다. 아래에서 수학적 정식화와 코드 구현을 유도해 보겠습니다.
+
+[[fig-wheel-speed-encoder]]
+.휠 엔코더와 설치 예시
+image::ins-wheel-speed-encoder.png[휠 엔코더와 설치 예시]
+
+<<fig-wheel-speed-encoder>>는 전형적인 휠 엔코더를 보여 줍니다. 이러한 엔코더는 대개 가장자리를 따라 일정 간격으로 구멍이 뚫린 원반 형태를 띱니다. 바퀴가 회전할 때 섀시에 장착된 적외선 또는 레이저 송수신 쌍이 이 구멍을 감지하고, 수신기는 바퀴 회전에 대응하는 교번 신호(차단/통과)를 출력합니다. 이 주기적 출력은 바퀴의 각변위를 반영하므로, 바퀴 반지름 및 장착 위치와 결합해 지면 대비 차량의 상대 이동을 결정할 수 있습니다.
+
+휠 엔코더의 특징은 다음과 같이 정리할 수 있습니다.
+
+. 단일 휠 엔코더는 각변위만 출력합니다. 고정된 시간 간격으로 이 각변위를 샘플링하면 사실상 속도 측정값을 얻게 됩니다.
+. 조향이 없는 고정 각도 바퀴 구성에서는 엔코더 측정값으로 차량 변위를 계산할 수 있습니다. 청소 로봇이나 소형 플랫폼에 흔한 삼륜 섀시에서는 좌우 바퀴의 차분 측정값으로 차체 회전까지 추가로 계산할 수 있지만, 회전은 IMU가 본래 측정하는 물리량입니다.
+. 바퀴는 **전진 방향** 속도/변위만 측정하며 횡방향이나 수직 방향 움직임은 감지하지 못합니다. 불규칙한 지면 위의 대형 차량에서는 엔코더 결과가 실제 움직임과 크게 어긋날 수 있습니다.
+. 실제로는 바퀴가 쉽게 미끄러집니다(슬립). 슬립이 발생하면 차량이 실제로 움직이지 않는데도 바퀴만 돌아 엔코더 출력이 참 움직임을 왜곡하게 됩니다. 추가 관측을 결합하면 위치 추정 정확도를 높일 수 있습니다.
+
+이 책에서는 휠 속도 관측을 **바디 좌표계의 전진 속도(X축)** 측정값으로 취급합니다. 구체적으로 일정 시간 동안의 스칼라 휠 속도 측정값을 차량의 전진 속도를 나타내는 latexmath:[v_{\mathrm{wheel}}]이라 하겠습니다. **전-좌-상(front-left-up) 좌표 관례**(X 전방, Y 좌측, Z 상방)를 사용하면 휠 속도 관측의 벡터 형태는 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{v}_{\mathrm{wheel}} = [v_{\mathrm{wheel}}, 0, 0]^\top.
+++++
+
+이에 대응하는 관측 모델은 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{v}_{\mathrm{wheel}} = \mathbf{R}^\top \mathbf{v},
+++++
+
+여기서 latexmath:[\mathbf{R}, \mathbf{v}]는 현재 차량 상태입니다. 휠 엔코더가 물리적으로 latexmath:[\mathbf{R}]을 측정하는 것은 아니지만, 실무에서는 추정한 latexmath:[\mathbf{R}]을 이용해 latexmath:[\mathbf{v}_{\mathrm{wheel}}]을 월드 좌표계로 변환하는 방식을 흔히 사용합니다.
+
+[stem]
+++++
+\mathbf{R} \mathbf{v}_{\mathrm{wheel}} = \mathbf{v}.
+++++
+
+이를 추상 관측 모델 latexmath:[\mathbf{h}(\mathbf{x})]로 정식화하면 명목 상태 latexmath:[\mathbf{x}]에 대한 야코비안은 다음과 같습니다.
+
+[stem]
+++++
+\frac{\partial \mathbf{h} (\mathbf{x})}{\partial \mathbf{x}} = \left[\mathbf{0}_{3\times 3}, \mathbf{I}_{3 \times 3}, \mathbf{0}_{3\times 12} \right].
+++++
+
+이 야코비안은 휠 속도가 다른 상태에 영향을 주지 않고 오직 latexmath:[\mathbf{v}]만 관측함을 보여 줍니다. 더 엄밀히 말해 latexmath:[\mathbf{v}_{\mathrm{wheel}}]에는 Y/Z축 측정값이 없지만, IMU와 결합하면 관측된 latexmath:[\mathbf{v}]가 빠른 발산을 막아 줍니다. 구현 코드는 다음과 같습니다.
+
+[source,cpp]
+.src/ch3/eskf.hpp
+----
+template <typename S>
+bool ESKF<S>::ObserveWheelSpeed(const Odom& odom) {
+    assert(odom.timestamp_ >= current_time_);
+    // Odom 보정 및 야코비안
+    // 3차원 휠 속도 관측, H는 3x18 (대부분 0)
+    Eigen::Matrix<S, 3, 18> H = Eigen::Matrix<S, 3, 18>::Zero();
+    H.template block<3, 3>(0, 3) = Mat3T::Identity();
+
+    // 칼만 이득
+    Eigen::Matrix<S, 18, 3> K = cov_ * H.transpose() * (H * cov_ * H.transpose() + odom_noise_).inverse();
+
+    // 펄스를 속도로 변환
+    double velo_l = options_.wheel_radius_ * odom.left_pulse_ / options_.circle_pulse_ * 2 * M_PI / options_.odom_span_;
+    double velo_r = options_.wheel_radius_ * odom.right_pulse_ / options_.circle_pulse_ * 2 * M_PI / options_.odom_span_;
+    double average_vel = 0.5 * (velo_l + velo_r);
+
+    VecT vel_odom(average_vel, 0.0, 0.0);
+    VecT vel_world = R_ * vel_odom;
+
+    dx_ = K * (vel_world - v_);
+
+    // 공분산 갱신
+    cov_ = (Mat18T::Identity() - K * H) * cov_;
+
+    UpdateAndReset();
+    return true;
+}
+----
+
+이 구현에서는 바퀴 반지름 latexmath:[r]과 1회전당 펄스 수 latexmath:[n]을 이용해 시간 간격 latexmath:[t] 동안 측정된 휠 엔코더 펄스 수 latexmath:[p]를 선속도로 변환합니다.
+
+[stem]
+++++
+v_{\mathrm{wheel}} = \frac{2 \pi r p}{n t}.
+++++
+
+이상적인 조건에서 이는 속도 관측값을 제공하며, 강건성을 위해 좌우 바퀴 속도를 평균내어 사용했습니다. 차량 기구학은 무시한 단순화된 형태이지만 ESKF 통합 원리를 잘 보여 줍니다. 이렇게 얻은 오차 상태 latexmath:[\delta \mathbf{x}]로 명목 상태를 갱신합니다.
+
+휠 속도를 포함한 ESKF는 다음과 같이 실행합니다.
+
+[source,bash]
+.터미널 명령
+----
+bin/run_eskf_gins --with_odom=true
+----
+
+결과는 이전과 같은 방식으로 플로팅할 수 있습니다. 실시간 UI(<<fig-ch3-gins-odom>>)를 <<fig-ch3-eskf-gins-ui>>와 비교해 보면 RTK가 끊긴 구간에서 궤적 안정성이 뚜렷하게 개선되었음을 알 수 있으며, 이를 통해 휠 속도 관측의 효과를 확인할 수 있습니다.
+
+[[fig-ch3-gins-odom]]
+.휠 속도 관측을 포함한 실시간 궤적
+image::ins-ch3-gins-odom.png[휠 속도 관측을 포함한 실시간 궤적]
+
+=== 요약
+
+이 장에서는 관성 항법 시스템의 기본 원리를 소개하고, 오차 상태 칼만 필터 프레임워크를 통해 IMU, GNSS, 휠 오도메트리를 결합한 전통적인 통합 항법 해법을 제시했습니다. 이 접근법은 차량 위치 추정에 효과적이며, 코드 구현과 그래픽 인터페이스로 실제 동작을 시연했습니다. 다만 현재 구현에는 비전이나 라이다 센서가 포함되어 있지 않아 장면 구조 표현 없이 차량의 위치와 자세 데이터만 관측하는 한계가 있습니다. 이후 라이다 관련 장에서는 이러한 결과 위에 2D/3D 라이다 데이터를 통합해 지도 작성과 위치 추정을 수행하겠습니다.
+
+=== 연습 문제
+
+. 영평균 백색 잡음 확률 변수에 임의의 회전 행렬 계수를 곱해도 여전히 평균이 0이고 공분산 행렬이 변하지 않는 백색 잡음임을 증명하십시오.
+. 쿼터니언 표현을 사용하여 ESKF 상태 전이 방정식을 유도하십시오.
+. 회전 성분을 다룰 때 좌측 곱셈 리 대수와 우측 곱셈 리 대수는 본질적으로 동등합니다. 이 책은 우측 곱셈 관례를 채택했습니다. 좌측 곱셈 리 대수를 오차 변수로 삼아 ESKF 상태 방정식을 유도해 보십시오. 좌측 곱셈이 더 단순한 식을 제공합니까?
+. ESKF의 운동 방정식과 관측 방정식을 약간 수정하면 UKF나 IEKF 같은 변형 알고리즘을 얻을 수 있습니다. 제공된 코드베이스를 이용해 UKF 또는 IEKF 기반 통합 항법을 구현해 보십시오.
+. 행렬 형태의 latexmath:[\mathbf{F}]를 구성하지 않고 각 변수의 운동 과정을 개별 방정식으로 풀어 작성하여 ESKF 예측 과정을 단순화해 보십시오. 잠재적인 효율 향상을 평가해 보십시오. 이러한 접근을 **희소 ESKF(Sparse ESKF)**라고 부르기도 합니다.
+. 필수 연산은 보존하면서 불필요한 계산을 제거해 ESKF 내부의 행렬 연산을 단순화해 보고, 효율 개선 정도를 평가해 보십시오.
+. ESKF의 이노베이션 벡터를 분석해 보십시오. 일반적인 크기 수준은 어느 정도입니까? 적절한 이상치 탐지 임계값은 어떻게 결정해야 합니까?
+. ESKF에서 비정상적인 RTK 관측값을 걸러내는 검사 메커니즘을 설계하십시오.
+. ESKF가 장시간 RTK 관측 없이 동작할 때 경고를 발생시키고, 가장 최근의 유효한 RTK 관측값을 이용해 자동으로 리셋하는 모니터링 시스템을 개발하십시오.

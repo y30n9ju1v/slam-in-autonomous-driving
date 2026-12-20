@@ -1,0 +1,724 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-08]]
+== 강결합 LIO 시스템
+
+이번 장부터 이어지는 세 개의 장에서는 자율주행에서 실제로 활용되는 위치 추정(localization) 및 지도 작성(mapping) 기술을 소개합니다. 이번 장은 강결합 LiDAR-IMU 오도메트리 시스템, 즉 강결합 LIO 시스템(문헌에서는 LiDAR와 관성 항법을 결합한 시스템이라는 의미로 Lins <<Qin2020>>라고 부르기도 합니다)에 초점을 맞춥니다. <<ch-09,9장>>과 <<ch-10,10장>>에서는 각각 오프라인 지도 작성 시스템과 실시간 융합 위치 추정 기법을 다룹니다. 전반적으로 자율주행에서 SLAM의 응용은 크게 지도 작성과 위치 추정이라는 두 가지 핵심 모듈에 집중되어 있습니다. 이 가운데 위치 추정 모듈에서는 국소 위치 추정을 위해 DR이나 LIO가 자주 사용됩니다. 강결합 LIO 시스템은 앞 장에서 소개한 약결합 LIO 시스템보다 더 복잡합니다. 따라서 이번 장에서는 먼저 그 원리를 설명한 뒤 실제 구현으로 나아가겠습니다.
+
+=== 강결합의 원리와 장점
+
+먼저 근본적인 질문부터 살펴보겠습니다. 강결합(tight coupling)이란 무엇이며, 왜 강결합 LIO 시스템이 필요한 것일까요? 앞 장에서 소개한 약결합 LIO도 이미 우수한 성능을 보여 주었는데, 강결합을 사용하면 어떤 추가적인 이점을 얻을 수 있을까요? 사실 **강결합(tightly coupled)**이라는 용어는 LIO 시스템에만 국한되지 않습니다. 기존의 복합 항법이나 VIO 분야에서도 유사한 개념이 존재합니다 <<yang2019tightly>>, <<liu2018implementation>>, <<kong2015tightly>>. 넓은 의미에서 각 센서의 출력을 단순히 **모듈 단위**로 융합하는 것이 아니라, 센서의 고유한 물리적 특성을 함께 고려하는 상태 추정 시스템은 모두 강결합 시스템이라고 부를 수 있습니다 <<Soloviev2008>>. 예를 들어 IMU의 관측 잡음과 바이어스를 함께 고려하는 시스템은 강결합 IMU(또는 INS) 시스템이라 할 수 있고, LiDAR 정합 잔차(registration residual)를 직접 반영하는 시스템은 강결합 LiDAR 시스템입니다. 마찬가지로 시각 특징의 재투영 오차나 RTK의 하위 상태 및 위성 수 등을 포함하는 시스템도 각각 강결합 시각 시스템 또는 강결합 RTK 시스템에 해당합니다 <<Shi2012>>, <<Schleicher2009>>. 반면 약결합 시스템에서는 각 센서나 알고리즘 모듈을 블랙박스로 취급하고 그 출력값만을 고려합니다. 앞 장에서 이러한 접근 방식을 직접 살펴보았으므로 독자 여러분도 이미 잘 이해하고 계실 것입니다.
+
+그렇다면 강결합은 구체적으로 어떤 장점을 제공할까요? 저자의 경험에 따르면 모든 알고리즘 모듈이 정상적으로 동작하는 상황에서는 강결합과 약결합 시스템 사이에 큰 차이가 없을 수 있습니다. 예를 들어 GINS 시스템과 LiDAR 오도메트리를 융합할 때 RTK 신호가 계속 유효하다면 결합 방식에 따라 눈에 띄는 차이가 발생하지 않습니다. 하지만 실제 환경에서는 개별 알고리즘 모듈이 항상 정상 동작을 유지하지 못하는 경우가 많습니다. 단독 IMU 시스템은 속도 및 위치 관측이 없으면 빠르게 발산하며, 독립적인 LiDAR 오도메트리나 시각 오도메트리는 구조가 빈약한 환경에서 실패하거나 퇴화(degeneration)할 수 있습니다. 약결합 시스템에서는 특정 모듈이 실패했을 때 이를 별도의 논리로 판별하고 복구를 시도해야 합니다. 반면 강결합 시스템에서는 한 모듈의 동작 상태가 다른 모듈에 직접 영향을 미쳐, 각 모듈의 동작 차원을 더 효과적으로 제약할 수 있습니다. 약결합 LIO를 예로 들어 보겠습니다. 차량이 퇴화된 구간을 통과할 때 포인트 클라우드(점군) 매칭에만 의존하는 LiDAR 오도메트리는 실패하여 불필요한 자유도 방향으로 잘못된 포즈 추정값을 내놓을 수 있으며, 이것이 융합 후 전체 시스템을 오도할 위험이 있습니다. 그러나 강결합 LIO 시스템에서는 상태 변수가 다른 센서에 의해 계속 제약을 받으므로, 이러한 자유도가 일정 범위 안에 묶여 시스템의 유효성이 유지됩니다. 여기서는 다소 추상적으로 들릴 수 있지만, 이번 장의 실제 예제를 통해 독자 여러분께서 이러한 개념을 더욱 분명하게 이해할 수 있을 것입니다.
+
+=== IEKF 기반 LIO 시스템
+
+==== IEKF의 상태 변수와 운동 방정식
+
+강결합 LIO 시스템에서는 IMU와 LiDAR 포인트 클라우드 정합이 동일한 상태 모델, 운동 방정식, 관측 방정식을 공유합니다. 따라서 가장 직관적인 융합 방법은 두 센서를 모두 EKF 모델에 통합하는 것입니다. 이때 IMU는 운동 과정에서의 제약을 제공하고, LiDAR 포인트 클라우드는 관측 방정식에서의 제약을 제공합니다. 다만 ICP를 사용하든 NDT를 사용하든 LiDAR 포인트 클라우드 정합은 올바른 해로 수렴하기 위해 여러 차례의 최근접 이웃(nearest-neighbor) 반복을 필요로 합니다. 이는 앞선 ICP 및 NDT 장에서 이미 확인하셨을 것입니다. 따라서 전통적인 EKF 필터도 반복 버전인 **반복 확장 칼만 필터(IEKF, Iterated Extended Kalman Filter)**로 확장해야 합니다. IEKF의 이론은 EKF보다 약간 더 복잡하지만, 다행히 <<ch-03,3장>>에서 오차 상태 칼만 필터(ESKF)를 이미 유도해 두었습니다. 이번 절에서는 반복 과정과 LiDAR 잔차의 통합에 초점을 맞추어 설명하겠습니다.
+
+먼저 앞서 소개한 ESKF 이론을 다시 되짚어 보겠습니다. 편의를 위해 고차원 상태 변수를 통일하여 latexmath:[\mathbf{x}]로 표기하며, 이는 고차원 다양체(manifold) 공간 latexmath:[\mathcal{M}] 위에 정의됩니다.
+
+[[eq-def-of-state-variable]]
+[stem]
+++++
+\mathbf{x} = [\mathbf{p}, \mathbf{v}, \mathbf{R}, \mathbf{b}_g, \mathbf{b}_a, \mathbf{g}]^\top \in \mathcal{M}.
+++++
+
+이 상태 변수의 오차 상태는 일반적인 벡터 공간, 즉 동작점(operating point) 근방에서 latexmath:[\mathcal{M}]의 접공간(tangent space) 위에 latexmath:[\delta \mathbf{x} \in \mathbb{R}^{18}]으로 정의됩니다. IMU 데이터가 들어오면 필터는 IMU 측정값과 현재 상태를 이용해 상태 변수를 전파합니다. 운동 과정은 다음 두 부분으로 구성됩니다.
+
+. **IMU 측정값을 이용한 상태 전파**: 시각 latexmath:[t]와 latexmath:[t+\Delta t] 사이의 IMU 측정값 latexmath:[\tilde{\boldsymbol{\omega}}, \tilde{\mathbf{a}}]가 주어졌을 때, 이산 시간 전파 방정식은 다음과 같습니다.
++
+[stem]
+++++
+\begin{aligned}
+\mathbf{p}(t+\Delta t) &= \mathbf{p}(t) + \mathbf{v} \Delta t + \frac{1}{2} \left(\mathbf{R}(\tilde{\mathbf{a}}-\mathbf{b}_a) \right) \Delta t^2 + \frac{1}{2} \mathbf{g} \Delta t^2, \\
+\mathbf{v}(t+\Delta t) &= \mathbf{v}(t) + \mathbf{R} (\tilde{\mathbf{a}} - \mathbf{b}_a) \Delta t + \mathbf{g} \Delta t, \\
+\mathbf{R}(t+\Delta t) &= \mathbf{R}(t) \mathrm{Exp} \left( (\tilde{\boldsymbol{\omega}}-\mathbf{b}_g) \Delta t \right), \\
+\mathbf{b}_g(t+\Delta t) &= \mathbf{b}_g(t), \\
+\mathbf{b}_a(t+\Delta t) &= \mathbf{b}_a(t), \\
+\mathbf{g}(t+\Delta t) &= \mathbf{g}(t).
+\end{aligned}
+++++
+
+. **오차 상태 전파(공분산 갱신)**: 명목 상태(nominal state)가 위 식에 따라 갱신되는 동안 오차 상태의 평균은 영(0)으로 유지되며, 공분산만 다음과 같이 갱신하면 됩니다.
++
+[stem]
+++++
+\mathbf{P}_{\text{pred}} = \mathbf{F} \mathbf{P} \mathbf{F}^\top + \mathbf{Q},
+++++
+
+여기서 latexmath:[\mathbf{Q}]는 잡음 행렬, latexmath:[\mathbf{P}]는 이전 시간 단계의 상태 공분산이며, 행렬 latexmath:[\mathbf{F}]는 오차 운동학의 선형화 형태로부터 다음과 같이 유도됩니다.
+
+[stem]
+++++
+\mathbf{F} = \begin{bmatrix}
+\mathbf{I} & \mathbf{I} \Delta t & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} \\
+\mathbf{0} & \mathbf{I} & - \mathbf{R}(\tilde{\mathbf{a}} - \mathbf{b}_a)^\wedge \Delta t & \mathbf{0} & -\mathbf{R} \Delta t & \mathbf{I} \Delta t \\
+\mathbf{0} & \mathbf{0} & \mathrm{Exp}\left( -(\tilde{\boldsymbol{\omega}} - \mathbf{b}_g) \Delta t \right) & -\mathbf{I} \Delta t & \mathbf{0} & \mathbf{0} \\
+\mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{I} & \mathbf{0} & \mathbf{0} \\
+\mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{I} & \mathbf{0} \\
+\mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{0} & \mathbf{I}
+\end{bmatrix}.
+++++
+
+이러한 세부 내용은 <<ch-03,3장>>의 행렬 latexmath:[\mathbf{F}] 유도식에서 이미 소개한 바 있으며, 독자 여러분의 편의를 위해 여기에 다시 정리했습니다. 일반적으로 LiDAR의 주파수는 IMU 주파수보다 낮으므로, 두 LiDAR 데이터 사이에는 여러 개의 IMU 측정값이 존재합니다. 이때는 위 식을 이용해 상태를 여러 번 연속으로 전파하면 됩니다. 표기를 간결하게 하기 위해 다중 전파 단계의 첨자는 생략하고, 전파된 상태 추정치를 latexmath:[\mathbf{x}_{\mathrm{pred}}, \mathbf{P}_{\mathrm{pred}}]로 표기하겠습니다. 관측 방정식을 적용해 보정하기 직전의 추정 평균과 공분산이 바로 이 두 값입니다.
+
+==== 관측 방정식에서의 반복 과정
+
+강결합 시스템에서는 LiDAR의 ICP 또는 NDT 잔차를 관측 방정식으로 EKF 모델에 포함합니다. 그러나 ICP와 NDT 모두 수렴을 위해 반복 계산이 필요하므로, EKF의 관측 단계에도 **반복 과정**을 도입해야 합니다. 이 반복 과정의 핵심 사항은 다음과 같습니다.
+
+1. **오차 상태의 선형화**: 반복 과정은 먼저 **오차 상태**를 **선형화**합니다. 즉, 명목 상태는 latexmath:[\mathbf{x}_{\mathrm{pred}}]에서 출발하여 오차 상태 latexmath:[\delta \mathbf{x}]에 의해 지속적으로 갱신됩니다. 갱신량 latexmath:[\delta \mathbf{x}]는 각 반복마다 달라지므로, latexmath:[k]번째 반복에서의 오차 상태를 latexmath:[\delta \mathbf{x}_k]로, 그 공분산을 latexmath:[\mathbf{P}_k]로 표기합니다.footnote:[<<ch-03,3장>>에서는 아래첨자 latexmath:[k]를 latexmath:[k]번째 시간 단계의 의미로 사용했습니다. 하지만 여기서는 단일 시간 단계 내부의 상태에 집중하므로, 시간 단계 대신 반복 횟수를 나타내는 데 latexmath:[k]를 사용합니다. 반복용 위첨자나 아래첨자를 별도로 추가하면 표기가 지나치게 번잡해지기 때문입니다.] latexmath:[k=0]일 때는 latexmath:[\delta \mathbf{x}_0 = \mathbf{0}, \mathbf{P}_0 = \mathbf{P}_{\mathrm{pred}}]로 초기화합니다.
+
+2. **칼만 이득과 갱신의 재계산**: 관측 방정식이 반복을 요구하므로, 칼만 이득과 갱신 과정도 매 단계마다 다시 계산해야 합니다. 따라서 갱신과 관련된 물리량에도 아래첨자 latexmath:[k]를 붙여 latexmath:[\mathbf{K}_k, \mathbf{H}_k]로 표기합니다. 갱신 직전의 동작점을 latexmath:[\mathbf{x}_k]라고 하면, 이는 본질적으로 latexmath:[\mathbf{x}_0]에 latexmath:[\delta \mathbf{x}_k]를 점진적으로 더해 얻은 값입니다. 명목 상태와 오차 상태의 관점에서 보면 latexmath:[k]번째 반복에서의 명목 상태는 latexmath:[\mathbf{x}_k]이고, 오차 상태는 latexmath:[\mathbf{0}]입니다.
+
+3. **latexmath:[\mathbf{P}] 갱신에 관한 실용적 기법**: 수렴 전 IEKF 반복 도중에는 필터링이 아직 진행 중이며 단순히 동작점만 이동하고 있는 것으로 간주할 수 있습니다. 따라서 latexmath:[\mathbf{P}]를 매 반복마다 다시 계산할 필요는 없으며, 초기의 latexmath:[\mathbf{P}_{\mathrm{pred}}]를 현재 접공간으로 투영(projection)하기만 하면 됩니다. 최종 latexmath:[\mathbf{P}] 갱신은 마지막 반복이 끝난 뒤 한 번만 수행하여 새로운 동작점으로 투영합니다.
+
+4. **반복 선형화로 인한 차이**: 일반 EKF에서는 latexmath:[\mathbf{x}_{\mathrm{pred}}]에서 단 한 번만 선형화를 수행합니다. 반면 IEKF에서는 latexmath:[k]번째 선형화를 latexmath:[\mathbf{x}_k]에서 계산합니다. 즉, 전통적인 EKF는 latexmath:[\mathbf{x}_{\mathrm{pred}}, \mathbf{P}_{\mathrm{pred}}]를 latexmath:[\mathbf{x}, \mathbf{P}]로 갱신하는 방법을 기술하는 데 비해, IEKF는 latexmath:[\mathbf{x}_{k-1}, \mathbf{P}_{k-1}]을 latexmath:[\mathbf{x}_k, \mathbf{P}_k]로 갱신하는 데 초점을 맞춥니다(다만 앞서 언급했듯이 latexmath:[\mathbf{P}_k]를 매번 명시적으로 계산할 필요는 없습니다). 이 차이는 EKF와 IEKF의 갱신 과정에서 뚜렷한 구현상의 차이로 이어지며, 이는 이후 코드 구현에서 직접 확인하실 수 있습니다.
+
+5. **동적 관측 모델**: ICP 및 NDT와 마찬가지로 강결합 LIO는 매 반복마다 각 정합점의 최근접 이웃 관계를 다시 갱신해야 합니다. 이로 인해 관측 차원이 고정된 표준 EKF와 달리, IEKF 관측 모델은 **방정식의 개수가 가변적인 형태**를 갖게 됩니다.footnote:[이는 LIO에 특유한 현상이며, 일반적인 IEKF가 항상 관측 방정식의 개수를 바꾼다는 의미는 아닙니다.] 관측 차원이 커질 경우, 고차원 계산을 처리하기 위해 EKF 수식에 몇 가지 대수적 변환을 적용합니다.
+
+전체 과정은 <<fig-iekf-iters>>에 나타나 있습니다. latexmath:[\mathbf{x}_0, \mathbf{P}_0]에서 출발하여 수렴할 때까지 관측 모델을 반복적으로 정교화하고, 증분 갱신량 latexmath:[\delta \mathbf{x}]를 계산하여 latexmath:[\mathbf{x}]와 latexmath:[\mathbf{P}]를 갱신합니다.
+
+[[fig-iekf-iters]]
+.반복 칼만 필터의 개략도
+image::lio-iekf-iters.png[반복 칼만 필터의 개략도]
+
+이제 이 과정을 수식으로 유도해 보겠습니다. 동작점이 latexmath:[\mathbf{x}_k, \mathbf{P}_k]인 latexmath:[k]번째 반복에서 증분 갱신량 latexmath:[\delta \mathbf{x}_{k+1}]을 계산한다고 가정합니다. 먼저 latexmath:[\mathbf{x}_k, \mathbf{P}_k]와 latexmath:[\mathbf{x}_0, \mathbf{P}_0]의 관계를 명확히 해야 합니다. latexmath:[\mathbf{x}_k]는 증분 갱신량을 누적해 얻으면 되므로 간단하지만, latexmath:[\mathbf{P}_k]는 <<ch-03,3장>>의 접공간 투영 수식에서 다룬 것과 같은 접공간 투영이 필요합니다. latexmath:[k]번째 반복에서의 접공간 야코비안(Jacobian)을 latexmath:[\mathbf{J}_k]로 표기하면 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{J}_k = \mathrm{diag}(\mathbf{I}_3, \mathbf{I}_3, \mathbf{J}_{\boldsymbol{\theta}}, \mathbf{I}_3, \mathbf{I}_3, \mathbf{I}_3), \quad \mathbf{J}_{\boldsymbol{\theta}} = \mathbf{I} - \frac{1}{2} \delta \boldsymbol{\theta}_k^\wedge, \quad \delta \boldsymbol{\theta}_k = \mathrm{Log}(\mathbf{R}_0^\top \mathbf{R}_k).
+++++
+
+이 latexmath:[\mathbf{J}_k]는 latexmath:[\mathbf{P}_{\mathrm{pred}}]에서 latexmath:[\mathbf{P}_k]로의 변환을 나타냅니다. 따라서 latexmath:[\mathbf{x}_k]의 관점에서 본 사전 분포는 다음과 같습니다.
+
+[stem]
+++++
+\delta \mathbf{x}_k \sim \mathcal{N}(\mathbf{0}, \mathbf{J}_k \mathbf{P}_{\mathrm{pred}} \mathbf{J}_k^\top).
+++++
+
+latexmath:[\mathbf{P}_k = \mathbf{J}_k \mathbf{P}_{\mathrm{pred}} \mathbf{J}_k^\top]로 놓으면, 반복 EKF의 관측 모델은 표준 EKF와 동일합니다. <<ch-03,3장>>의 ESKF 관측 보정 공식을 참조하면, 반복 칼만 필터의 갱신 과정은 다음과 같습니다.
+
+[[eq-ieskf-obs-correction]]
+[stem]
+++++
+\begin{aligned}
+\mathbf{K}_k &= \mathbf{P}_{k} \mathbf{H}_k^\top(\mathbf{H}_k \mathbf{P}_{k} \mathbf{H}_k^\top + \mathbf{V})^{-1}, \\
+\delta \mathbf{x}_k &= \mathbf{K}_k (\mathbf{z} - \mathbf{h}(\mathbf{x}_k)).
+\end{aligned}
+++++
+
+필터가 아직 수렴하지 않았다면 latexmath:[\mathbf{P}]를 갱신하지 않고, 대신 latexmath:[\mathbf{x}_{k+1}]로부터 latexmath:[\mathbf{J}_{k+1}]을 계산하여 초기 분포를 새 접공간에 맞게 투영합니다. 수렴에 도달하면 칼만 공식을 사용하여 latexmath:[\mathbf{P}_{k+1}]을 다음과 같이 갱신합니다.
+
+[[eq-update-of-iekf]]
+[stem]
+++++
+\mathbf{P}_{k+1} = (\mathbf{I} - \mathbf{K}_k \mathbf{H}_k)\mathbf{J}_k \mathbf{P}_{\mathrm{pred}} \mathbf{J}_k^\top.
+++++
+
+즉, 공분산 관점에서는 **마지막 반복만** 실제로 유효한 갱신으로 간주됩니다. 칼만 이득 latexmath:[\mathbf{K}_k]와 선형화 행렬 latexmath:[\mathbf{H}_k]는 마지막 갱신에만 영향을 미치며, 중간 반복들은 단지 시작점을 조정하는 역할을 수행합니다.
+
+IEKF가 반복을 완료하면 일관성을 유지하기 위해 latexmath:[\mathbf{P}_{k+1}] 역시 최종 단계의 접공간으로 투영해야 합니다. 종합하면, IEKF의 각 반복은 사전 항(prior term)이 포함된 최소제곱 문제를 푸는 것과 같습니다.
+
+[stem]
+++++
+\delta \mathbf{x}_k = \arg \min_{\delta \mathbf{x}} \| \mathbf{z} - \mathbf{H}_k(\mathbf{x}_k \boxplus \delta \mathbf{x}) \|_{\mathbf{V}}^2 + \| \delta \mathbf{x}_k \|_{\mathbf{P}_k}^2.
+++++
+
+첫 번째 항은 관측 잔차를 나타내고, 두 번째 항은 접공간으로 투영된 사전 잔차입니다. 이 유도는 유사한 기존 연구(예: <<he2021kalman>>, <<Barfoot2016>>)와는 약간 다르지만 전체적으로 더 간결합니다. 완전한 구현에서는 latexmath:[\mathbf{P}_{\mathrm{pred}}]를 투영하는 대신 매 반복마다 latexmath:[\mathbf{P}_k]를 갱신할 수도 있지만, 그러면 표기가 복잡해집니다. 또는 모든 증분과 공분산을 latexmath:[\mathbf{x}_0] 기준에서 다룰 수도 있으나, 이 경우 수식 전개가 훨씬 더 까다로워집니다.
+
+==== 고차원 관측의 효율적 처리
+
+강결합 시스템에서는 NDT 또는 ICP 잔차를 관측 방정식에 직접 포함하므로 관측 공간의 차원이 크게 증가합니다. RTK와 같은 기존의 복합 항법 시스템에서 관측 방정식은 보통 3차원이나 6차원 정도입니다. 하지만 포인트 클라우드를 포함하면 관측 방정식의 차원이 수천에서 수만 차원까지 쉽게 커집니다. 이때 <<eq-ieskf-obs-correction,반복 칼만 갱신식>>의 첫 번째 식을 그대로 사용해 칼만 이득을 계산하면 매우 큰 행렬의 역행렬을 구해야 하는 문제가 필연적으로 발생합니다. 잔차 차원이 latexmath:[m]이라면 latexmath:[\mathbf{H}_k]는 latexmath:[m \times 18] 행렬이 되고, 칼만 이득의 latexmath:[(\mathbf{H}_k \mathbf{P}_k \mathbf{H}_k^\top + \mathbf{V})] 항은 latexmath:[m \times m] 행렬의 역행렬 계산을 요구하게 됩니다. 이는 반드시 피해야 할 연산입니다.
+
+칼만 필터에서는 **셔먼-모리슨-우드버리(Sherman-Morrison-Woodbury, SMW) 항등식** <<Sherman1950>>, <<Barfoot2016>>이 매우 널리 쓰이는 대수적 변환으로, 다양한 칼만 필터 유도에서 큰 힘을 발휘합니다. SMW 항등식에는 네 가지 동치 형태가 있으며, 그중 하나는 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{A} \mathbf{B} (\mathbf{D} + \mathbf{C} \mathbf{A} \mathbf{B})^{-1} = (\mathbf{A}^{-1} + \mathbf{B} \mathbf{D}^{-1} \mathbf{C})^{-1} \mathbf{B} \mathbf{D}^{-1},
+++++
+
+여기서 latexmath:[\mathbf{A}, \mathbf{B}, \mathbf{C}, \mathbf{D}]는 표준 행렬 곱셈 규칙을 만족하는 행렬 블록입니다. 이 항등식에 latexmath:[\mathbf{P}_k, \mathbf{H}_k, \mathbf{V}]를 대입하면 다음을 얻습니다.
+
+[[eq-smw-kalman-gain]]
+[stem]
+++++
+\mathbf{K}_k = (\mathbf{P}_k^{-1} + \mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k)^{-1} \mathbf{H}_k^\top \mathbf{V}^{-1}.
+++++
+
+이 식에서 역행렬을 구해야 하는 행렬의 크기가 이제 latexmath:[18 \times 18]에 불과하므로 계산 부담이 극적으로 줄어듭니다. 고차원 관측을 다룰 때는 반드시 이 형태로 칼만 이득을 계산해야 합니다. 나아가 이 식을 <<ch-07,7장>>의 NDT 선형 증분 방정식과 비교해 보면 흥미로운 유사성을 발견할 수 있습니다. 칼만 이득의 latexmath:[(\mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k)^{-1}] 항은 정규 방정식(normal equation)의 계수 행렬에 정확히 대응하며, latexmath:[\mathbf{H}_k^\top \mathbf{V}^{-1}]는 정규 방정식 우변의 잔차 항과 일치합니다. 이는 사전 정보와 관측 정보 사이의 균형을 맞추는 칼만 필터의 본질을 잘 보여 줍니다.
+
+NDT와 칼만 필터의 연결 고리를 좀 더 명확히 이해하기 위해 두 수식을 나란히 살펴보겠습니다. 칼만 필터의 증분 갱신량 latexmath:[\delta \mathbf{x}_k]는 다음과 같습니다.
+
+[stem]
+++++
+\delta \mathbf{x}_k = \mathbf{K}_k (\mathbf{z} - \mathbf{h}(\mathbf{x}_k)),
+++++
+
+반면 NDT나 ICP의 최소제곱 증분 방정식은 다음과 같습니다.
+
+[[eq-ndt-normal]]
+[stem]
+++++
+\sum_{i} (\mathbf{J}_i^\top \boldsymbol{\Sigma}_i^{-1} \mathbf{J}_i) \Delta \mathbf{x} = -\sum_{i} \mathbf{J}_i^\top \boldsymbol{\Sigma}^{-1}_i \mathbf{e}_i.
+++++
+
+주의 깊은 독자라면 두 식의 동치성을 금세 알아차리셨을 것입니다. 사전 항을 생략하면 <<eq-ndt-normal,NDT 정규 방정식>>의 역행렬 부분이 <<eq-smw-kalman-gain,SMW 기반 칼만 이득 식>>과 정확히 일치합니다. 핵심적인 차이는 칼만 이득이 행렬 곱 형태로 표현되는 반면, ICP나 NDT는 합(summation) 기호를 사용한다는 점뿐입니다. 이후 NDT-LIO 논의를 위해 NDT 잔차가 칼만 이득에 어떻게 통합되는지 유도해 두겠습니다. 실험 절에서도 행렬 기반 칼만 이득 대신 이 유도 결과를 그대로 따를 것입니다.
+
+latexmath:[N]개의 점으로 구성된 포인트 클라우드의 NDT 정합을 생각해 봅시다. latexmath:[j]번째 점의 잔차 latexmath:[\mathbf{r}_j]는 그 점이 속한 목표 포인트 클라우드 복셀(voxel)을 기준으로 계산되며, 관련 정보 행렬(information matrix)은 latexmath:[\boldsymbol{\Sigma}_j^{-1}](복셀 내 가우시안 분포의 역공분산)입니다. 제곱 오차 latexmath:[\mathbf{e}_j]는 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{e}_j = \mathbf{r}_j^\top \boldsymbol{\Sigma}^{-1}_j \mathbf{r}_j.
+++++
+
+회전 및 병진에 대한 latexmath:[\mathbf{r}_j]의 야코비안은 다음과 같습니다.
+
+[stem]
+++++
+\frac{\partial \mathbf{r}_j}{\partial \mathbf{R}} = -\mathbf{R} \mathbf{q}_j^\wedge, \quad \frac{\partial \mathbf{r}_j}{\partial \mathbf{t}} = \mathbf{I}.
+++++
+
+<<eq-def-of-state-variable,상태 변수 정의>>에 맞추어 이 야코비안을 전체 상태 차원으로 확장하면 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{J}_j = \left[\frac{\partial \mathbf{r}_j}{\partial \mathbf{t}}, \mathbf{0}_{3}, \frac{\partial \mathbf{r}_j}{\partial \mathbf{R}}, \mathbf{0}_3, \mathbf{0}_3, \mathbf{0}_3 \right].
+++++
+
+이 야코비안은 <<ch-07,7장>>에서 이미 소개했으며, 상태 벡터에 맞추어 영(0) 블록을 채워 넣었습니다. 필터에서 latexmath:[\mathbf{H}_k]의 latexmath:[j]번째 블록 행footnote:[엄밀히 말하면 latexmath:[\mathbf{J}_j]가 3개의 행을 가지므로 latexmath:[3 \times j]번째 행이 맞지만, 블록 행렬로 해석하면 이 표기가 올바릅니다.]은 latexmath:[\mathbf{J}_j]이고, 잡음 행렬 latexmath:[\mathbf{V}]는 latexmath:[\boldsymbol{\Sigma}_j]들로 이루어진 블록 대각 행렬입니다.
+
+[stem]
+++++
+\mathbf{H}_k = \begin{bmatrix}
+\cdots, \\
+\mathbf{J}_j, \\
+\cdots
+\end{bmatrix}, \quad \mathbf{V} = \mathrm{diag}(\cdots, \boldsymbol{\Sigma}_j, \cdots).
+++++
+
+latexmath:[\mathbf{V}]가 블록 대각 행렬이므로 칼만 이득 내의 latexmath:[\mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k] 항은 다음과 같은 합 형태로 다시 쓸 수 있습니다.
+
+[stem]
+++++
+\mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k = \sum_{j} \mathbf{J}_j^\top \boldsymbol{\Sigma}_j^{-1} \mathbf{J}_j.
+++++
+
+마찬가지로 latexmath:[\mathbf{H}_k^\top \mathbf{V}^{-1}]에 latexmath:[(\mathbf{z} - \mathbf{h}(\mathbf{x}_k))]를 곱하면 다음을 얻습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathbf{H}_k^\top \mathbf{V}^{-1} (\mathbf{z} - \mathbf{h}(\mathbf{x}_k)) &= \left[\cdots, \mathbf{J}_j^\top, \cdots \right] \mathrm{diag}(\cdots, \boldsymbol{\Sigma}_j^{-1}, \cdots) \begin{bmatrix}
+\cdots \\ \mathbf{r}_j \\ \cdots
+\end{bmatrix} \\
+&= \sum_{j} \mathbf{J}_j^\top \boldsymbol{\Sigma}_j^{-1} \mathbf{r}_j.
+\end{aligned}
+++++
+
+<<eq-update-of-iekf,공분산 갱신식>>에서도 latexmath:[\mathbf{K}_k]를 latexmath:[\mathbf{I} - \mathbf{K}_k \mathbf{H}_k]에 대입하면 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{P}_{k+1} = (\mathbf{I} - (\mathbf{P}_k^{-1} + \mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k)^{-1} \mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k) \mathbf{J}_k \mathbf{P}_{\mathrm{pred}} \mathbf{J}_k^\top,
+++++
+
+여기서도 latexmath:[\mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k]를 NDT의 합 형태로 치환할 수 있습니다. 이처럼 반복 칼만 필터의 전체 계산 과정은 NDT와 긴밀하게 연결되어 있습니다. 이런 의미에서 강결합 시스템은 IMU 예측을 동반하는 고차원 NDT 또는 ICP로 볼 수 있으며, 여기서 얻은 추정 결과가 다음 시간 단계로 전파됩니다.
+
+[[sec-iekf-lio]]
+=== IEKF 기반 LIO 구현
+
+이제 앞서 유도한 IEKF와 이에 대응하는 LIO 시스템을 직접 구현해 보겠습니다. 앞서 언급했듯이 강결합 LIO는 점-대-선(point-to-line), 점-대-평면(point-to-plane), NDT 등 다양한 방식으로 포인트 클라우드 잔차를 계산할 수 있습니다. 이번 절에서는 IEKF 기반의 NDT-LIO를 구현하며, 독자 여러분께서는 이 책의 내용이나 관련 문헌 <<Bai2022>>, <<Xu2021>>, <<xu2021fast>>를 참고하여 점-대-평면 ICP 기반 LIO도 직접 구현해 보실 수 있습니다.
+
+<<ch-03,3장>>의 ESKF를 수정하여 IEKF 인터페이스를 설계합니다. NDT가 야코비안과 정보 행렬을 직접 제공하도록 하고 싶으므로, IEKF 구현 계층에서는 NDT가 latexmath:[\mathbf{H}^\top \mathbf{V}^{-1} \mathbf{H}]와 latexmath:[\mathbf{H}^\top \mathbf{V}^{-1} \mathbf{r}]을 계산해 반환하고(이 값들은 NDT 내부에서 계산됩니다), IESKF가 그 반환값을 받아 전체 필터를 반복 갱신하도록 구성합니다.
+
+.src/ch8/lio-iekf/iekf.hpp
+[source,cpp]
+----
+/**
+* NDT observation function, inputs an SE3 Pose, returns terms from (8.10)
+* HT V^{-1} H
+* H^\top V{-1} r
+* Both can be done in summation form
+*/
+using CustomObsFunc = std::function<void(const SE3& input_pose, Eigen::Matrix<S, 18, 18>& HT_Vinv_H,
+Eigen::Matrix<S, 18, 1>& HT_Vinv_r)>;
+
+/// Update filter using custom observation function
+bool UpdateUsingCustomObserve(CustomObsFunc obs) {
+	SO3 start_R = R_;
+	Eigen::Matrix<S, 18, 1> HTVr;
+	Eigen::Matrix<S, 18, 18> HTVH;
+	Eigen::Matrix<S, 18, Eigen::Dynamic> K;
+	Mat18T Pk, Qk;
+
+	for (int iter = 0; iter < options_.num_iterations_; ++iter) {
+		// call obs function
+		obs(GetNominalSE3(), HTVH, HTVr);
+
+		// project P
+		Mat18T J = Mat18T::Identity();
+		J.template block<3, 3>(6, 6) = Mat3T::Identity() - 0.5 * SO3::hat((R_.inverse() * start_R).log());
+		Pk = J * cov_ * J.transpose();
+
+		// Kalman update
+		Qk = (Pk.inverse() + HTVH).inverse();  // this intermediate variable can be used in final update
+		dx_ = Qk * HTVr;
+		LOG(INFO) << "iter " << iter << " dx = " << dx_.transpose() << ", dxn: " << dx_.norm();
+
+		// merge dx into nominal variables
+		UpdateAndReset();
+
+		if (dx_.norm() < options_.quit_eps_) {
+			break;
+		}
+	}
+
+	// update P
+	cov_ = (Mat18T::Identity() - Qk * HTVH) * Pk;
+
+	// project P
+	Mat18T J = Mat18T::Identity();
+	J.template block<3, 3>(6, 6) = Mat3T::Identity() - 0.5 * SO3::hat(dx_.template block<3, 1>(6, 0));
+	cov_ = J * cov_ * J.inverse();
+
+	dx_.setZero();
+	return true;
+}
+----
+
+이 함수는 외부 알고리즘이 현재 추정치 latexmath:[\mathbf{x}_k]를 이용해 대응하는 latexmath:[\mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k]와 latexmath:[\mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{r}_k]를 계산하도록 합니다. 그런 다음 이 값들을 IEKF 계산 공식에 대입해 현재 증분 latexmath:[\delta \mathbf{x}_k]를 얻고, 최종적으로 명목 상태 변수에 반영합니다. 코드에서는 latexmath:[(\mathbf{P}_k^{-1} + \mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k)^{-1}]를 중간 변수 latexmath:[\mathbf{Q}_k]로 표기하고 있음에 유의하십시오. 이 변수를 사용하면 칼만 필터의 오차 상태와 공분산을 더 간결하게 계산할 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\delta \mathbf{x}_k &= \mathbf{Q}_k \mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{r}_k, \\
+\mathbf{P}_{k+1} &= (\mathbf{I} - \mathbf{Q}_k \mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k) \mathbf{P}_k.
+\end{aligned}
+++++
+
+앞선 유도 과정에 따라 <<ch-07,7장>>의 NDT에 해당 행렬들을 계산해 반환하는 인터페이스를 추가합니다. 전체 계산 흐름은 기존의 NDT와 완전히 동일하며, 단지 NDT가 갱신량을 스스로 계산할 필요가 없다는 점만 다릅니다.
+
+.src/ch7/ndt_inc.cc
+[source,cpp]
+----
+void IncNdt3d::ComputeResidualAndJacobians(const SE3& input_pose, Mat18d& HTVH, Vec18d& HTVr) {
+	assert(grids_.empty() == false);
+	SE3 pose = input_pose;
+
+	// Most steps same as Align(), except z, H, R are handled externally
+	int num_residual_per_point = 1;
+	if (options_.nearby_type_ == NearbyType::NEARBY6) {
+		num_residual_per_point = 7;
+	}
+
+	std::vector<int> index(source_->points.size());
+	for (int i = 0; i < index.size(); ++i) {
+		index[i] = i;
+	}
+
+	int total_size = index.size() * num_residual_per_point;
+
+	std::vector<bool> effect_pts(total_size, false);
+	std::vector<Eigen::Matrix<double, 3, 18>> jacobians(total_size);
+	std::vector<Vec3d> errors(total_size);
+	std::vector<Mat3d> infos(total_size);
+
+	// gauss-newton iteration
+	// nearest neighbor, can be parallel
+	std::for_each(std::execution::par_unseq, index.begin(), index.end(), [&](int idx) {
+		auto q = ToVec3d(source_->points[idx]);
+		Vec3d qs = pose * q;  // transformed q
+
+		// compute voxel containing qs and its neighbors
+		Vec3i key = (qs * options_.inv_voxel_size_).cast<int>();
+
+		for (int i = 0; i < nearby_grids_.size(); ++i) {
+			Vec3i real_key = key + nearby_grids_[i];
+			auto it = grids_.find(real_key);
+			int real_idx = idx * num_residual_per_point + i;
+			/// need to check if Gaussian distribution has been estimated
+			if (it != grids_.end() && it->second.ndt_estimated_) {
+				auto& v = it->second;  // voxel
+				Vec3d e = qs - v.mu_;
+
+				// check chi2 th
+				double res = e.transpose() * v.info_ * e;
+				if (std::isnan(res) || res > options_.res_outlier_th_) {
+					effect_pts[real_idx] = false;
+					continue;
+				}
+
+				// build residual
+				Eigen::Matrix<double, 3, 18> J;
+				J.setZero();
+				J.block<3, 3>(0, 0) = Mat3d::Identity();                   // Jacobian w.r.t. p
+				J.block<3, 3>(0, 6) = -pose.so3().matrix() * SO3::hat(q);  // Jacobian w.r.t. R
+
+				jacobians[real_idx] = J;
+				errors[real_idx] = e;
+				infos[real_idx] = v.info_;
+				effect_pts[real_idx] = true;
+			} else {
+				effect_pts[real_idx] = false;
+			}
+		}
+	});
+
+	// accumulate Hessian and error, compute dx
+	double total_res = 0;
+	int effective_num = 0;
+
+	HTVH.setZero();
+	HTVr.setZero();
+
+	std::vector<double> err;
+	const double info_ratio = 0.01;  // info feedback factor per point
+
+	for (int idx = 0; idx < effect_pts.size(); ++idx) {
+		if (!effect_pts[idx]) {
+			continue;
+		}
+
+		total_res += errors[idx].transpose() * infos[idx] * errors[idx];
+		effective_num++;
+
+		err.push_back(errors[idx].transpose() * infos[idx] * errors[idx]);
+
+		HTVH += jacobians[idx].transpose() * infos[idx] * jacobians[idx] * info_ratio;
+		HTVr += -jacobians[idx].transpose() * infos[idx] * errors[idx] * info_ratio;
+	}
+}
+----
+
+여기서는 NDT 복셀 내부의 분포를 병렬로 조회하고, 각 점의 야코비안과 잔차를 수집하여 두 출력 행렬에 누적합니다. 누적 후 latexmath:[\mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{H}_k]는 latexmath:[18 \times 18] 행렬이 되고, latexmath:[\mathbf{H}_k^\top \mathbf{V}^{-1} \mathbf{r}_k]는 latexmath:[18 \times 1] 벡터가 됩니다. 독자 여러분께서는 코드를 통해 이를 직접 확인해 보실 수 있습니다. 보통 NDT의 포인트 개수가 예측 방정식보다 훨씬 많기 때문에 추정이 NDT 쪽으로 과도하게 치우칠 수 있습니다. 이를 완화하고 갱신이 더욱 균형 있게 이루어지도록 여기서는 정보 행렬 latexmath:[\boldsymbol{\Sigma}^{-1}]에 스케일링 계수(0.01)를 곱했습니다. 필요에 따라 이 파라미터를 조정해 보셔도 좋습니다.
+
+LIO 계층에서는 기존의 약결합 프레임워크를 그대로 유지하면서 정합 과정만 강결합 형태로 수정합니다.
+
+.src/ch8/lio-iekf/lio_iekf.cc
+[source,cpp]
+----
+// subsequent scans, update using NDT with pose
+ndt_.SetSource(current_scan_filter);
+ieskf_.UpdateUsingCustomObserve([this](const SE3 &input_pose, Mat18d &HTVH, Vec18d &HTVr) {
+	ndt_.ComputeResidualAndJacobians(input_pose, HTVH, HTVr);
+});
+
+// if moved beyond threshold, add point cloud to map
+SE3 current_pose = ieskf_.GetNominalSE3();
+SE3 delta_pose = last_pose_.inverse() * current_pose;
+if (delta_pose.translation().norm() > 1.0 || delta_pose.so3().log().norm() > math::deg2rad(10)) {
+	// merge scan into NDT map
+	CloudPtr current_scan_world(new PointCloudType);
+	pcl::transformPointCloud(*current_scan_filter, *current_scan_world, current_pose.matrix());
+	ndt_.AddCloud(current_scan_world);
+	last_pose_ = current_pose;
+}
+----
+
+내부적으로 IEKF는 현재 상태 추정치를 NDT에 전달하고, NDT는 앞서 설명한 두 행렬을 계산하여 IEKF에 반환합니다. 이어서 IEKF가 내부 상태 추정치를 갱신하면 현재 LiDAR 스캔에 대응하는 포즈를 얻을 수 있습니다. 한편 차량이 1미터 이상 이동하거나 10도 이상 회전했을 때만 현재 LiDAR 스캔 데이터를 NDT 지도에 병합함으로써, 정지 상태에서 지도를 계속 갱신하느라 불필요한 시간을 소모하지 않도록 합니다. 이번 장의 ``test_lio_iekf`` 프로그램을 실행하면 강결합 NDT의 동작을 직접 테스트할 수 있습니다. 이 테스트 프로그램은 UI 인터페이스에 현재 포인트 클라우드와 내부 상태 변수를 표시합니다.
+
+.터미널 입력
+[source,bash]
+----
+bin/test_lio_iekf --bag_path ./dataset/sad/nclt/20120115.bag --dataset_type NCLT --config ./config/velodyne_nclt.yaml
+----
+
+[[fig-tightly-lio]]
+.강결합 LIO로 재구성한 포인트 클라우드 결과
+image::lio-tightly-lio.png[강결합 LIO로 재구성한 포인트 클라우드 결과]
+
+제공되는 어떤 데이터셋에서도 이번 장의 강결합 LIO 프로그램을 테스트해 볼 수 있으며, 그 결과는 <<fig-tightly-lio>>와 같습니다. 강결합 칼만 필터의 반복 과정이 NDT와 하나로 통합되어 있어 계산 효율이 대단히 높습니다. 저자의 환경에서는 32채널 LiDAR 스캔 1회의 정합에 단 2.7밀리초만 소요되었으며, 이는 전체 LiDAR 오도메트리 주파수가 300 Hz를 넘길 수 있음을 의미합니다. 기존의 LiDAR 오도메트리 기법(LOAM <<Zhang2014>>, LeGO-LOAM <<Shan2018>>, LIO-SAM <<Shan2020>>)은 보통 수십에서 수백 밀리초가 걸립니다. 이에 비해 IEKF와 NDT 기반 오도메트리는 계산 효율 면에서 뚜렷한 강점을 보입니다.
+
+=== 사전 적분 기반 LIO
+
+==== 사전 적분 LIO의 원리
+
+다음으로 사전 적분(pre-integration)과 포인트 클라우드 정합에 기반한 LIO 시스템을 소개합니다. <<ch-03,3장>> 및 <<ch-04,4장>>에서와 마찬가지로, 칼만 필터로 LIO를 구현해 보았으니 이제 사전 적분 그래프 최적화(graph optimization)로 다시 구현해 보면서 두 방법의 연관성과 차이점을 이해해 보겠습니다. 복합 항법 시스템과 마찬가지로 LiDAR 포인트 클라우드를 사용하는 LIO 시스템 역시 사전 적분 IMU 팩터와 LiDAR 잔차를 결합해 구현할 수 있습니다. 일부 현대적 LiDAR SLAM 시스템이 이러한 접근 방식을 채택하고 있습니다. 필터링 방식과 비교하면 사전 적분 팩터는 기존의 최적화 프레임워크에 더 편리하게 통합할 수 있어 개발과 구현이 수월합니다. 다만 실무에서는 사전 적분의 활용 방식이 매우 유연하며 EKF 시스템보다 더 많은 파라미터 튜닝을 요구합니다. 예를 들어 LIO-SAM은 사전 적분 팩터와 LiDAR 오도메트리 팩터를 결합해 전체 최적화 문제를 구성합니다 <<Shan2020>>, <<Shan2021>>. VSLAM 시스템에서도 사전 적분 팩터를 재투영 오차와 결합해 번들 조정(Bundle Adjustment)을 푸는 데 활용할 수 있습니다 <<Campos2021>>. 여기서 사전 적분 응용에 관한 몇 가지 실무 경험을 공유하겠습니다.
+
+[[fig-preinteg-graph]]
+.사전 적분이 포함된 그래프 최적화 모델
+image::lio-preinteg-graph.png[사전 적분이 포함된 그래프 최적화 모델]
+
+1. 사전 적분 팩터는 일반적으로 두 키프레임(keyframe) 사이의 고차원 상태(보통 15차원)를 연결합니다. 이를 그래프 최적화 문제로 변환할 때는 latexmath:[\mathrm{SE}(3)]를 하나의 정점(vertex)으로, latexmath:[\mathbf{v}]를 또 다른 정점으로 분리하여 하나의 사전 적분 에지(edge)가 8개의 정점을 연결하도록 구성할 수 있습니다. 또는 고차원 상태를 단일 정점으로 묶어 사전 적분 에지가 두 정점만 연결하되 야코비안 행렬 안에 많은 영(0) 블록을 포함하도록 할 수도 있습니다. 여기서는 앞의 방식을 채택합니다. 정점 종류는 늘어나지만 에지의 차원은 더 낮아집니다.
+
+2. 사전 적분 팩터는 많은 변수를 포함하며 대부분의 측정값이 상태 변수 간의 **차이**이므로, 영공간(null space)으로 상태가 자유롭게 떠다니는 현상을 막으려면 충분한 관측과 제약이 필요합니다. 예를 들어 사전 적분 속도 관측값 latexmath:[\Delta \tilde{\mathbf{v}}_{ij}]는 두 키프레임 간 속도의 차이를 나타냅니다. 만약 두 키프레임의 속도에 동일한 상수 증분을 더해도 속도 오차는 변하지 않으며, 변위 항을 함께 조정하면 변위 관측도 여전히 일치하게 됩니다. 따라서 실무에서는 최적화 문제가 합리적인 범위 내에 머물도록 이전 키프레임에는 사전(prior) 제약을, 다음 키프레임에는 관측 제약을 부과합니다.
+
+3. 사전 적분을 포함한 그래프 최적화 모델은 <<fig-preinteg-graph>>에 나타나 있습니다. 두 키프레임을 최적화할 때 먼저 이전 키프레임에 사전 팩터를 추가하고, 두 프레임 사이에 사전 적분 팩터와 바이어스 랜덤 워크(random walk) 팩터를 넣은 뒤, 마지막으로 다음 키프레임에 NDT 포즈 제약을 추가합니다. 최적화가 끝나면 주변화(marginalization)를 통해 다음 키프레임 포즈의 공분산을 계산하고, 이를 다음 회차 최적화의 사전 팩터로 사용합니다.
+
+4. 이 그래프 최적화 모델은 <<ch-04,4장>>의 GINS 시스템과 매우 유사합니다. 다만 LiDAR 오도메트리 포즈 관측값은 **예측 데이터에 의존한다**는 점에서 RTK 포즈 관측값과 근본적인 차이가 있다는 점에 유의해야 합니다. 양호한 RTK 신호가 있으면 고정된 관측 정확도를 가정할 수 있어 필터와 그래프 최적화 모두 병진과 회전에 대해 안정적으로 수렴합니다. 반대로 LiDAR 오도메트리가 부정확한 예측 포즈를 사용하면 비정상적인 관측값을 만들어 전체 LIO가 발산할 수 있습니다. 이로 인해 그래프 최적화 기반 LIO 시스템을 디버깅하는 일은 GINS 시스템보다 훨씬 까다롭습니다.
+
+5. <<sec-iekf-lio>>의 코드를 재사용하기 위해 LIO 프레임워크는 그대로 유지하되, EKF 기반 예측 및 관측 부분만 사전 적분기 컴포넌트로 교체합니다.footnote:[실제 상용 시스템에서는 필터를 프론트엔드로 두고, 그래프 최적화를 키프레임 백엔드로 사용하는 구성도 널리 쓰입니다.] 이 LIO 시스템의 계산 프레임워크는 <<fig-framework-lio-preinteg>>에 나타나 있습니다. 여기서는 연속한 두 포인트 클라우드 사이에서 사전 적분을 사용해 최적화를 수행합니다. 앞서 언급했듯이 사전 적분의 활용은 매우 유연하므로 독자 여러분께서 꼭 이 구현을 그대로 따를 필요는 없으며, 더 긴 사전 적분 구간을 설정하거나 NDT 잔차를 그래프 최적화 안에 직접 포함해 보실 수도 있습니다. 다만 사전 적분 팩터는 많은 정점을 연결하므로 디버깅이 어렵고 오차 발산으로 이어질 수 있습니다. 따라서 기존에 잘 동작하는 시스템에서 출발해 백엔드 최적화를 점진적으로 추가하는 것이 좋은 전략입니다.
+
+[[fig-framework-lio-preinteg]]
+.사전 적분 기반 LIO의 계산 프레임워크
+image::lio-lio-preinteg.png[사전 적분 기반 LIO의 계산 프레임워크]
+
+==== 코드 구현
+
+이번 절의 코드는 주로 <<sec-iekf-lio>>를 기반으로 그래프 최적화 기법을 추가한 것이며, 핵심 로직 대부분은 변하지 않습니다. 이제 LIO 시스템은 IMU 데이터 적분과 예측 상태 제공을 담당하는 사전 적분기를 포함하고, 동시에 포인트 클라우드 정합과 국소 지도 관리를 위한 증분 NDT 오도메트리를 유지합니다.
+
+.src/ch8/lio-preinteg/lio_preinteg.h
+[source,cpp]
+----
+class LioPreinteg {
+	private:
+	/// modules
+	std::shared_ptr<MessageSync> sync_ = nullptr;
+	StaticIMUInit imu_init_;
+
+	/// point clouds data
+	FullCloudPtr scan_undistort_{new FullPointCloudType()};  // scan after undistortion
+	CloudPtr current_scan_ = nullptr;
+
+	// optimization-related
+	NavStated last_nav_state_, current_nav_state_;  // previous and current states
+	Mat15d prior_info_ = Mat15d::Identity();        // prior constraint
+	std::shared_ptr<IMUPreintegration> preinteg_ = nullptr;
+
+	IMUPtr last_imu_ = nullptr;
+
+	/// NDT data
+	IncNdt3d ndt_;
+	SE3 ndt_pose_;
+	SE3 last_ndt_pose_;
+
+	Options options_;
+	std::shared_ptr<ui::PangolinWindow> ui_ = nullptr;
+};
+----
+
+예측 단계에서는 사전 적분에서 얻은 포즈를 사용하여 포인트 클라우드의 왜곡을 보정(undistort)합니다.
+
+.src/ch8/lio-preinteg/lio_preinteg.cc
+[source,cpp]
+----
+void LioPreinteg::Predict() {
+	imu_states_.clear();
+	imu_states_.emplace_back(last_nav_state_);
+
+	/// Predict IMU states
+	for (auto &imu : measures_.imu_) {
+		if (last_imu_ != nullptr) {
+			preinteg_->Integrate(*imu, imu->timestamp_ - last_imu_->timestamp_);
+		}
+
+		last_imu_ = imu;
+		imu_states_.emplace_back(preinteg_->Predict(last_nav_state_, imu_init_.GetGravity()));
+	}
+}
+----
+
+정합 단계에서는 사전 적분으로부터의 예측 포즈를 NDT 오도메트리의 초기 입력값으로 사용하고, NDT의 출력 포즈를 최적화의 관측값으로 사용합니다.
+
+.src/ch8/lio-preinteg/lio_preinteg.cc
+[source,cpp]
+----
+void LioPreinteg::Align() {
+	LOG(INFO) << "=== frame " << frame_num_;
+	ndt_.SetSource(current_scan_filter_);
+
+	current_nav_state_ = preinteg_->Predict(last_nav_state_, imu_init_.GetGravity());
+	ndt_pose_ = current_nav_state_.GetSE3();
+
+	ndt_.AlignNdt(ndt_pose_);
+
+	Optimize();
+}
+
+void LioPreinteg::Optimize() {
+	using BlockSolverType = g2o::BlockSolverX;
+	using LinearSolverType = g2o::LinearSolverEigen<BlockSolverType::PoseMatrixType>;
+
+	auto *solver = new g2o::OptimizationAlgorithmLevenberg(
+	g2o::make_unique<BlockSolverType>(g2o::make_unique<LinearSolverType>()));
+	g2o::SparseOptimizer optimizer;
+	optimizer.setAlgorithm(solver);
+
+	// Previous frame vertices: pose, v, bg, ba
+	auto v0_pose = new VertexPose();
+	v0_pose->setId(0);
+	v0_pose->setEstimate(last_nav_state_.GetSE3());
+	optimizer.addVertex(v0_pose);
+
+	auto v0_vel = new VertexVelocity();
+	v0_vel->setId(1);
+	v0_vel->setEstimate(last_nav_state_.v_);
+	optimizer.addVertex(v0_vel);
+
+	auto v0_bg = new VertexGyroBias();
+	v0_bg->setId(2);
+	v0_bg->setEstimate(last_nav_state_.bg_);
+	optimizer.addVertex(v0_bg);
+
+	auto v0_ba = new VertexAccBias();
+	v0_ba->setId(3);
+	v0_ba->setEstimate(last_nav_state_.ba_);
+	optimizer.addVertex(v0_ba);
+
+	// Current frame vertices: pose, v, bg, ba
+	auto v1_pose = new VertexPose();
+	v1_pose->setId(4);
+	v1_pose->setEstimate(ndt_pose_);  // NDT pose as initial value
+	optimizer.addVertex(v1_pose);
+
+	auto v1_vel = new VertexVelocity();
+	v1_vel->setId(5);
+	v1_vel->setEstimate(current_nav_state_.v_);
+	optimizer.addVertex(v1_vel);
+
+	auto v1_bg = new VertexGyroBias();
+	v1_bg->setId(6);
+	v1_bg->setEstimate(current_nav_state_.bg_);
+	optimizer.addVertex(v1_bg);
+
+	auto v1_ba = new VertexAccBias();
+	v1_ba->setId(7);
+	v1_ba->setEstimate(current_nav_state_.ba_);
+	optimizer.addVertex(v1_ba);
+
+	// IMU factor
+	auto edge_inertial = new EdgeInertial(preinteg_, imu_init_.GetGravity());
+	edge_inertial->setVertex(0, v0_pose);
+	edge_inertial->setVertex(1, v0_vel);
+	edge_inertial->setVertex(2, v0_bg);
+	edge_inertial->setVertex(3, v0_ba);
+	edge_inertial->setVertex(4, v1_pose);
+	edge_inertial->setVertex(5, v1_vel);
+	auto *rk = new g2o::RobustKernelHuber();
+	rk->setDelta(200.0);
+	edge_inertial->setRobustKernel(rk);
+	optimizer.addEdge(edge_inertial);
+
+	// Bias random walk
+	auto *edge_gyro_rw = new EdgeGyroRW();
+	edge_gyro_rw->setVertex(0, v0_bg);
+	edge_gyro_rw->setVertex(1, v1_bg);
+	edge_gyro_rw->setInformation(options_.bg_rw_info_);
+	optimizer.addEdge(edge_gyro_rw);
+
+	auto *edge_acc_rw = new EdgeAccRW();
+	edge_acc_rw->setVertex(0, v0_ba);
+	edge_acc_rw->setVertex(1, v1_ba);
+	edge_acc_rw->setInformation(options_.ba_rw_info_);
+	optimizer.addEdge(edge_acc_rw);
+
+	// Prior for previous frame pose, vel, bg, ba
+	auto *edge_prior = new EdgePriorPoseNavState(last_nav_state_, prior_info_);
+	edge_prior->setVertex(0, v0_pose);
+	edge_prior->setVertex(1, v0_vel);
+	edge_prior->setVertex(2, v0_bg);
+	edge_prior->setVertex(3, v0_ba);
+	optimizer.addEdge(edge_prior);
+
+	/// NDT pose observation
+	auto *edge_ndt = new EdgeGNSS(v1_pose, ndt_pose_);
+	edge_ndt->setInformation(options_.ndt_info_);
+	optimizer.addEdge(edge_ndt);
+
+	// Optimization
+	optimizer.setVerbose(options_.verbose_);
+	optimizer.initializeOptimization();
+	optimizer.optimize(20);
+
+	// Get results
+	last_nav_state_.R_ = v0_pose->estimate().so3();
+	last_nav_state_.p_ = v0_pose->estimate().translation();
+	last_nav_state_.v_ = v0_vel->estimate();
+	last_nav_state_.bg_ = v0_bg->estimate();
+	last_nav_state_.ba_ = v0_ba->estimate();
+
+	current_nav_state_.R_ = v1_pose->estimate().so3();
+	current_nav_state_.p_ = v1_pose->estimate().translation();
+	current_nav_state_.v_ = v1_vel->estimate();
+	current_nav_state_.bg_ = v1_bg->estimate();
+	current_nav_state_.ba_ = v1_ba->estimate();
+
+	/// Reset preintegration
+
+	options_.preinteg_options_.init_bg_ = current_nav_state_.bg_;
+	options_.preinteg_options_.init_ba_ = current_nav_state_.ba_;
+	preinteg_ = std::make_shared<IMUPreintegration>(options_.preinteg_options_);
+
+	// Compute prior for current frame
+	// Build Hessian
+	// 15x2, order: v0_pose, v0_vel, v0_bg, v0_ba, v1_pose, v1_vel, v1_bg, v1_ba
+	//            0       6        9     12     15        21      24     27
+	Eigen::Matrix<double, 30, 30> H;
+	H.setZero();
+
+	H.block<24, 24>(0, 0) += edge_inertial->GetHessian();
+
+	Eigen::Matrix<double, 6, 6> Hgr = edge_gyro_rw->GetHessian();
+	H.block<3, 3>(9, 9) += Hgr.block<3, 3>(0, 0);
+	H.block<3, 3>(9, 24) += Hgr.block<3, 3>(0, 3);
+	H.block<3, 3>(24, 9) += Hgr.block<3, 3>(3, 0);
+	H.block<3, 3>(24, 24) += Hgr.block<3, 3>(3, 3);
+
+	Eigen::Matrix<double, 6, 6> Har = edge_acc_rw->GetHessian();
+	H.block<3, 3>(12, 12) += Har.block<3, 3>(0, 0);
+	H.block<3, 3>(12, 27) += Har.block<3, 3>(0, 3);
+	H.block<3, 3>(27, 12) += Har.block<3, 3>(3, 0);
+	H.block<3, 3>(27, 27) += Har.block<3, 3>(3, 3);
+
+	H.block<15, 15>(0, 0) += edge_prior->GetHessian();
+	H.block<6, 6>(15, 15) += edge_ndt->GetHessian();
+
+	H = math::Marginalize(H, 0, 14);
+	prior_info_ = H.block<15, 15>(15, 15);
+
+	if (options_.verbose_) {
+		LOG(INFO) << "info trace: " << prior_info_.trace();
+		LOG(INFO) << "optimization done.";
+	}
+
+	NormalizeVelocity();
+	last_nav_state_ = current_nav_state_;
+}
+----
+
+여기서 코드의 대부분은 <<fig-preinteg-graph>>에 대응하는 그래프 최적화 구조를 구성하는 데 사용됩니다. 이 구현에서 두 키프레임에 대한 그래프 최적화 문제는 8개의 정점, 1개의 사전 적분 에지, 2개의 랜덤 워크 에지, 1개의 NDT 사후 포즈 관측 에지, 그리고 1개의 사전 제약 에지로 이루어집니다. NDT는 반복 과정에서 최근접 이웃을 계속 갱신해야 하는데 g2o가 이를 직접 지원하지 않으므로, 여기서는 NDT 관측을 그래프 최적화 에지 형태로 직접 넣지 않았습니다. 매 최적화가 끝난 뒤에는 이전 프레임의 상태를 주변화합니다. g2o 역시 주변화를 직접 지원하지 않기 때문에, 선형화 과정에서 계산된 각 에지의 야코비안 행렬을 사용해 전체 헤시안(Hessian) 행렬을 수동으로 조립합니다.
+
+.src/common/g2o_types.h
+[source,cpp]
+----
+class EdgePriorPoseNavState : public g2o::BaseMultiEdge<15, Vec15d> {
+	public:
+	void computeError();
+	virtual void linearizeOplus();
+
+	Eigen::Matrix<double, 15, 15> GetHessian() {
+		linearizeOplus();
+		Eigen::Matrix<double, 15, 15> J;
+		J.block<15, 6>(0, 0) = _jacobianOplus[0];
+		J.block<15, 3>(0, 6) = _jacobianOplus[1];
+		J.block<15, 3>(0, 9) = _jacobianOplus[2];
+		J.block<15, 3>(0, 12) = _jacobianOplus[3];
+		return J.transpose() * information() * J;
+	}
+
+	NavStated state_;
+};
+----
+
+마지막으로 ``math::Marginalize`` 함수로 행렬 latexmath:[\mathbf{H}]의 0~14번 행을 주변화하여 다음 프레임 상태에 대한 정보 행렬(15×15 차원)을 얻습니다. 이 행렬은 다음 최적화 문제의 사전 정보로 사용됩니다. ``test_lio_preinteg`` 프로그램을 실행하면 <<fig-lio-preinteg>>와 같이 LIO의 실시간 포인트 클라우드를 확인할 수 있습니다.
+
+[[fig-lio-preinteg]]
+.사전 적분 기반 LIO 시스템 실행 결과
+image::lio-lio-preinteg.png[사전 적분 기반 LIO 시스템 실행 결과]
+
+이번 절에서 시연한 사전 적분 최적화는 주로 연속된 두 LiDAR 스캔 사이에서 동작합니다. 더 긴 구간 동안 사전 적분을 누적하도록 수정하면 사전 적분 방식과 필터링 방식의 차이를 더욱 뚜렷하게 비교할 수 있으며, 이 부분은 연습 문제로 남겨 두겠습니다.
+
+=== 요약
+
+이번 장에서는 독자 여러분께 강결합 LIO 시스템을 소개했습니다. 반복 칼만 필터(IEKF) 기반 방법과 사전 적분 비선형 최적화 기반 방법이라는 두 가지 접근 방식을 살펴보았습니다. 전반적으로 두 방법 모두 효과적으로 동작하며, 정상적인 운행 환경에서는 생성되는 포인트 클라우드 품질에 큰 차이가 없습니다. 다만 실제 디버깅 난이도는 다르며, 사전 적분 시스템의 구현이 눈에 띄게 더 복잡합니다. 원한다면 각 NDT 정합 잔차를 그래프 최적화 팩터로 직접 구성하여 완전한 강결합 시스템을 구현할 수도 있지만, 그만큼 디버깅 작업도 훨씬 늘어납니다. 이번 장의 내용을 통해 강결합 시스템의 프론트엔드와 백엔드가 어떻게 맞물려 동작하는지 이해하는 데 도움이 되었기를 바랍니다.
+
+=== 연습 문제
+
+1. NDT 기반 LIO의 유도 과정을 참고하여, 점-대-평면(point-to-plane) 잔차 기반 LIO의 칼만 갱신 공식을 유도하고 점-대-평면 ICP와 LIO의 관계를 설명하십시오.
+2. NDT LIO에서 NDT가 계산하는 행렬에 영(0) 블록이 상당히 많이 포함되어 있는지 조사해 보십시오. 행렬 크기를 줄이고자 한다면 이러한 영 블록을 제거하고 비영(non-zero) 블록만 남길 수 있는지 검토하십시오.
+3. 사전 적분 LIO 시스템에서 사전 적분 시간을 늘려 보십시오. 예를 들어 매 프레임을 처리할 때마다 주변화하는 대신, 3초 이상 누적된 뒤에 주변화하도록 수정하십시오.
+4. *NDT 잔차를 사전 적분 시스템 안에 직접 통합하여 LIO 시스템을 구현하십시오.

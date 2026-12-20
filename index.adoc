@@ -1,0 +1,74 @@
+= 자율주행과 로보틱스를 위한 SLAM: SLAM in Robotics and Autonomous Driving
+Xiang Gao (원저) · 한국어 번역판
+:doctype: book
+:encoding: utf-8
+:lang: ko
+:stem: latexmath
+:imagesdir: images
+:icons: font
+:toc: left
+:toclevels: 3
+:toc-title: 목차
+:sectnums:
+:sectnumlevels: 3
+:sectanchors:
+:sectlinks:
+:chapter-signifier!:
+:appendix-caption: 부록
+:figure-caption: 그림
+:table-caption: 표
+:listing-caption: 코드
+:example-caption: 예제
+:note-caption: 참고
+:tip-caption: 팁
+:important-caption: 중요
+:warning-caption: 주의
+:caution-caption: 경고
+:xrefstyle: short
+:source-highlighter: rouge
+
+// ============================================================================
+// 앞부분 (Front Matter)
+// ============================================================================
+
+include::00-preface.adoc[]
+
+// ============================================================================
+// 1부: 기초와 핵심 알고리즘
+// ============================================================================
+
+[[part-foundations]]
+= 1부: 기초와 핵심 알고리즘
+
+include::01-autonomous-driving.adoc[]
+
+include::02-math-basics.adoc[]
+
+include::03-inertial-navigation.adoc[]
+
+include::04-preintegration.adoc[]
+
+include::05-basic-point-cloud.adoc[]
+
+include::06-2d-lidar-mapping.adoc[]
+
+include::07-3d-lidar-mapping.adoc[]
+
+// ============================================================================
+// 2부: 자율주행 시스템 응용
+// ============================================================================
+
+[[part-applications]]
+= 2부: 자율주행 시스템 응용
+
+include::08-tightly-coupled-lio.adoc[]
+
+include::09-mapping.adoc[]
+
+include::10-localization.adoc[]
+
+// ============================================================================
+// 참고문헌 (Bibliography)
+// ============================================================================
+
+include::references.adoc[]

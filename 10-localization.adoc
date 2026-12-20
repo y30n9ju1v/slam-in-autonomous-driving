@@ -1,0 +1,318 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-10]]
+== 실시간 위치 추정 시스템
+
+이번 장에서는 실시간 LiDAR 위치 추정(localization) 시스템을 다룹니다. 기반이 되는 포인트 클라우드 지도가 구축되어 있으면, 현재 레이저 스캔 데이터를 지도와 정합하여 차량의 위치를 계산하고 이를 필터를 통해 IMU 및 기타 센서 데이터와 융합할 수 있습니다 <<Wang2017>>. 그러나 포인트 클라우드 위치 추정은 RTK처럼 물리 세계의 좌표를 곧바로 제공하지 않으며, 포인트 클라우드 정합 알고리즘이 수렴하도록 안내할 대략적인 초기 위치를 먼저 필요로 합니다. 따라서 실제 응용에서는 포인트 클라우드 위치 추정 특유의 논리적 과제가 따릅니다. 이번 장에서는 앞 장에서 구축한 포인트 클라우드 지도를 바탕으로 포인트 클라우드 위치 추정의 구현 방법을 시연하고, 칼만 필터 기반의 실시간 위치 추정 해법을 제시합니다.
+
+=== 포인트 클라우드 융합 위치 추정 설계 방안
+
+전체 알고리즘 흐름을 설계하기 전에 먼저 각 센서 입력의 특성을 살펴보겠습니다.
+
+기존의 복합 항법 시스템과 비교했을 때, 자율주행 차량의 고정밀 위치 추정은 주로 **LiDAR 기반 위치 추정**이라는 추가 입력원을 활용합니다. 전통적인 RTK-IMU 복합 항법 시스템은 RTK 신호 자체의 품질 한계 때문에 캠퍼스 같은 환경에는 적합하지 않은 경우가 많습니다. 독자 여러분께서 NCLT 데이터셋을 확인해 보시면 많은 구간에서 RTK 신호가 떨리거나 끊기는 등 불안정한 모습을 쉽게 발견하실 수 있습니다. 반면 앞 장에서 구축한 포인트 클라우드 지도는 정적 환경의 3차원 구조를 매우 훌륭하게 표현합니다. 건물과 같은 대규모 지형지물은 자주 변하지 않으므로, 포인트 클라우드 위치 추정은 매우 신뢰할 수 있는 측위 수단이 됩니다. 앞선 장들에서 스캔 포인트 클라우드와 지도 포인트 클라우드를 정합하는 방법을 폭넓게 다루었으므로, 이번 장에서는 NDT 방식을 사용해 정합하고 그 결과를 최종적으로 칼만 필터에 통합하겠습니다.
+
+[[fig-localization-framework]]
+.포인트 클라우드 융합 위치 추정 알고리즘 프레임워크
+image::localization-framework.png[포인트 클라우드 융합 위치 추정 알고리즘 프레임워크]
+
+융합 관점에서 보면 포인트 클라우드 융합 위치 추정은 오차 상태 칼만 필터(기존 복합 항법과 유사)를 채택할 수도 있고, 포즈 그래프 최적화(현대적 SLAM 시스템과 유사)를 채택할 수도 있습니다. 일반적으로 칼만 필터 방식은 설계와 구현이 더 간단하며 부드러운 추정 결과를 얻기 쉽습니다. 다만 잘못된 해로 수렴할 경우 한 번 발생한 위치 추정 드리프트를 되돌리기 어렵다는 단점이 있습니다. 반면 그래프 최적화 방식은 여러 팩터와 추정 상태 사이의 불일치를 검출해 이상 상황을 논리적으로 처리하기에 유리하지만, 위치 추정 결과의 부드러움을 보장하기가 더 어렵습니다(<<ch-04,4장>>처럼 수동 주변화를 수행하거나 GTSAM처럼 주변화 기능을 내장한 최적화 라이브러리를 사용하지 않는 한 그렇습니다).
+
+먼저 <<fig-localization-framework>>에서 전체 알고리즘 프레임워크를 살펴봅시다. 이번 장에서는 칼만 필터 기반의 위치 추정 해법을 시연합니다. 칼만 필터의 원리는 <<ch-03,3장>>에서 이미 자세히 설명했으므로, 여기서는 포인트 클라우드 위치 추정과 칼만 필터의 융합에 초점을 맞추겠습니다.
+
+포인트 클라우드 위치 추정은 탐색을 위해 차량의 초기 위치를 필요로 하므로 초기화 절차를 별도로 설계합니다. 필터가 아직 위치를 계산하지 못한 상태에서는 가장 먼저 들어온 유효한 RTK 신호를 사용해 포인트 클라우드 위치 추정의 탐색 범위를 좁힙니다. 아울러 NCLT 데이터셋의 RTK 데이터에는 자세 정보가 없으므로, 격자 탐색(grid search)을 통해 차량의 초기 방향을 찾습니다. 칼만 필터가 수렴한 이후에는 필터의 예측값을 포인트 클라우드 정합의 초기 추정치로 사용합니다.footnote:[대안으로 포인트 클라우드 위치 추정이 과거 포즈 이력으로부터 다음 LiDAR 포즈를 자체 예측하도록 하면 시스템 결합도가 낮아지고 디버깅이 더 단순해집니다.]
+
+포인트 클라우드 위치 추정 계층에서는 앞 장에서 분할해 둔 포인트 클라우드 지도를 사용합니다. 앞서 포인트 클라우드를 100 m × 100 m 격자 셀로 나누어 두었으므로, 이번 장에서는 차량 주변의 3 × 3 격자(9개 셀)를 메모리에 적재합니다. 차량이 격자 경계 부근을 이동할 때 로딩과 언로딩이 빈번하게 반복되는 것을 방지하기 위해 언로딩 임계값(이 구현에서는 3셀로 설정)을 두어 이 범위를 벗어난 셀만 해제합니다.
+
+=== 알고리즘 구현
+
+이제 앞에서 설명한 알고리즘을 실제로 구현해 보겠습니다. 이번 장의 코드는 <<ch-03,3장>>의 필터 일부와 <<ch-08,8장>>의 IMU 처리 코드를 재사용합니다.
+
+==== RTK 초기화 탐색
+
+앞서 정리한 알고리즘 흐름에 따르면, 차량의 지도상 위치를 알 수 없으므로 최초의 유효한 RTK 신호를 수신하기 전까지는 포인트 클라우드 위치 추정을 수행할 수 없습니다. 첫 번째 유효 RTK 신호를 수신하면 그 주변에서 **격자 탐색**을 수행합니다. 여기서 설계한 탐색 과정은 <<ch-09,9장>>의 루프 클로저 검출에서 사용한 것과 유사한 다중 해상도 정합 방식을 사용하여 주로 차량의 초기 방위각(heading angle)을 결정합니다.
+
+.src/ch10/fusion.cc
+[source,cpp]
+----
+bool Fusion::SearchRTK() {
+	// Since RTK lacks attitude, we must search within an angular range
+	std::vector<GridSearchResult> search_poses;
+	LoadMap(last_gnss_->utm_pose_);
+
+	/// RTK provides no orientation, so we scan angles at fixed intervals
+	double grid_ang_range = 360.0, grid_ang_step = 10;  // Angular search range and step
+	for (double ang = 0; ang < grid_ang_range; ang += grid_ang_step) {
+		SE3 pose(SO3::rotZ(ang * math::kDEG2RAD), Vec3d(0, 0, 0) + last_gnss_->utm_pose_.translation());
+		GridSearchResult gr;
+		gr.pose_ = pose;
+		search_poses.emplace_back(gr);
+	}
+
+	LOG(INFO) << "grid search poses: " << search_poses.size();
+	std::for_each(std::execution::par_unseq, search_poses.begin(), search_poses.end(),
+	[this](GridSearchResult& gr) { AlignForGrid(gr); });
+
+	// Select the best-matching result
+	auto max_ele = std::max_element(search_poses.begin(), search_poses.end(),
+	[](const auto& g1, const auto& g2) { return g1.score_ < g2.score_; });
+	LOG(INFO) << "max score: " << max_ele->score_ << ", pose: \n" << max_ele->result_pose_.matrix();
+	if (max_ele->score_ > rtk_search_min_score_) {
+		LOG(INFO) << "Initialization succeeded, score: " << max_ele->score_ << ">" << rtk_search_min_score_;
+		status_ = Status::WORKING;
+
+		/// Reset filter state
+		auto state = eskf_.GetNominalState();
+		state.R_ = max_ele->result_pose_.so3();
+		state.p_ = max_ele->result_pose_.translation();
+		state.v_.setZero();
+		eskf_.SetX(state, eskf_.GetGravity());
+
+		ESKFD::Mat18T cov;
+		cov = ESKFD::Mat18T::Identity() * 1e-4;
+		cov.block<12, 12>(6, 6) = Eigen::Matrix<double, 12, 12>::Identity() * 1e-6;
+		eskf_.SetCov(cov);
+
+		return true;
+	}
+
+	init_has_failed_ = true;
+	last_searched_pos_ = last_gnss_->utm_pose_;
+	return false;
+}
+
+void Fusion::AlignForGrid(sad::Fusion::GridSearchResult& gr) {
+	/// Multi-resolution NDT
+	pcl::NormalDistributionsTransform<PointType, PointType> ndt;
+	ndt.setTransformationEpsilon(0.05);
+	ndt.setStepSize(0.7);
+	ndt.setMaximumIterations(40);
+
+	ndt.setInputSource(current_scan_);
+	auto map = ref_cloud_;
+
+	CloudPtr output(new PointCloudType);
+	std::vector<double> res{10.0, 5.0, 4.0, 3.0};
+	Mat4f T = gr.pose_.matrix().cast<float>();
+	for (auto& r : res) {
+		auto rough_map = VoxelCloud(map, r * 0.1);
+		ndt.setInputTarget(rough_map);
+		ndt.setResolution(r);
+		ndt.align(*output, T);
+		T = ndt.getFinalTransformation();
+	}
+
+	gr.score_ = ndt.getTransformationProbability();
+	gr.result_pose_ = Mat4ToSE3(ndt.getFinalTransformation());
+}
+----
+
+==== 실시간 지도 정합 및 융합 루프
+
+다중 해상도 NDT 탐색을 병렬로 호출하여 차량의 초기 방향을 결정합니다. 이 정합 결과들 가운데 최고 매칭 점수가 미리 설정한 임계값을 초과하면 초기화에 성공한 것으로 판단합니다. RTK 초기화에 성공하면 융합 시스템은 정상 동작 모드로 전환됩니다. 이 부분의 코드 프레임워크는 앞서 다룬 LIO 시스템과 매우 유사합니다. 포인트 클라우드 왜곡 보정(deskewing)과 IMU-LiDAR 메시지 동기화 컴포넌트는 그대로 유지하면서, 기존의 LIO 정합만 지도 매칭으로 교체합니다.
+
+.src/ch10/fusion.cc
+[source,cpp]
+----
+	void Fusion::ProcessMeasurements(const MeasureGroup& meas) {
+		measures_ = meas;
+
+		if (imu_need_init_) {
+			TryInitIMU();
+			return;
+		}
+
+		/// The following three steps remain consistent with LIO,
+		/// except the map matching is now handled by the align function
+		if (status_ == Status::WORKING) {
+			Predict();
+			Undistort();
+		} else {
+			scan_undistort_ = measures_.lidar_;
+		}
+
+		Align();
+	}
+
+	void Fusion::Align() {
+		FullCloudPtr scan_undistort_trans(new FullPointCloudType);
+		pcl::transformPointCloud(*scan_undistort_, *scan_undistort_trans, TIL_.matrix());
+		scan_undistort_ = scan_undistort_trans;
+		current_scan_ = ConvertToCloud<FullPointType>(scan_undistort_);
+		current_scan_ = VoxelCloud(current_scan_, 0.5);
+
+		if (status_ == Status::WAITING_FOR_RTK) {
+			// If recent RTK signal exists, attempt initialization
+			if (last_gnss_ != nullptr) {
+				if (SearchRTK()) {
+					status_ == Status::WORKING;
+					ui_->UpdateScan(current_scan_, eskf_.GetNominalSE3());
+					ui_->UpdateNavState(eskf_.GetNominalState());
+				}
+			}
+		} else {
+			LidarLocalization();
+			ui_->UpdateScan(current_scan_, eskf_.GetNominalSE3());
+			ui_->UpdateNavState(eskf_.GetNominalState());
+		}
+	}
+----
+
+LiDAR 정합 계층에서는 예측 포즈 주변의 포인트 클라우드를 적재하고 NDT 정합을 수행합니다.
+
+.src/ch10/fusion.cc
+[source,cpp]
+----
+	bool Fusion::LidarLocalization() {
+		SE3 pred = eskf_.GetNominalSE3();
+		LoadMap(pred);
+
+		ndt_.setInputCloud(current_scan_);
+		CloudPtr output(new PointCloudType);
+		ndt_.align(*output, pred.matrix().cast<float>());
+
+		SE3 pose = Mat4ToSE3(ndt_.getFinalTransformation());
+		eskf_.ObserveSE3(pose, 1e-1, 1e-2);
+
+		LOG(INFO) << "lidar loc score: " << ndt_.getTransformationProbability();
+
+		return true;
+	}
+----
+
+``LoadMap`` 함수는 주어진 포즈에 따라 필요한 지도 블록을 적재하거나 해제합니다.
+
+.src/ch10/fusion.cc
+[source,cpp]
+----
+	void Fusion::LoadMap(const SE3& pose) {
+		int gx = int((pose.translation().x() - 50.0) / 100);
+		int gy = int((pose.translation().y() - 50.0) / 100);
+		Vec2i key(gx, gy);
+
+		// Load 9 surrounding blocks around current position
+		std::set<Vec2i, less_vec<2>> surrounding_index{
+			key + Vec2i(0, 0), key + Vec2i(-1, 0), key + Vec2i(-1, -1), key + Vec2i(-1, 1), key + Vec2i(0, -1),
+			key + Vec2i(0, 1), key + Vec2i(1, 0),  key + Vec2i(1, -1),  key + Vec2i(1, 1),
+		};
+
+		// Load necessary regions
+		bool map_data_changed = false;
+		int cnt_new_loaded = 0, cnt_unload = 0;
+		for (auto& k : surrounding_index) {
+			if (map_data_index_.find(k) == map_data_index_.end()) {
+				// Map data doesn't exist
+				continue;
+			}
+
+			if (map_data_.find(k) == map_data_.end()) {
+				// Load this block
+				CloudPtr cloud(new PointCloudType);
+				pcl::io::loadPCDFile(data_path_ + std::to_string(k[0]) + "_" + std::to_string(k[1]) + ".pcd", *cloud);
+				map_data_.emplace(k, cloud);
+				map_data_changed = true;
+				cnt_new_loaded++;
+			}
+		}
+
+		// Unload unnecessary regions (slightly larger than loading area to avoid frequent unloading)
+		for (auto iter = map_data_.begin(); iter != map_data_.end();) {
+			if ((iter->first - key).norm() > 3.0) {
+				// Unload this block
+				iter = map_data_.erase(iter);
+				cnt_unload++;
+				map_data_changed = true;
+			} else {
+				iter++;
+			}
+		}
+
+		LOG(INFO) << "new loaded: " << cnt_new_loaded << ", unload: " << cnt_unload;
+		if (map_data_changed) {
+			// Rebuild NDT target map
+			ref_cloud_.reset(new PointCloudType);
+			for (auto& mp : map_data_) {
+				*ref_cloud_ += *mp.second;
+			}
+
+			LOG(INFO) << "rebuild global cloud, grids: " << map_data_.size();
+			ndt_.setResolution(1.0);
+			ndt_.setInputTarget(ref_cloud_);
+		}
+
+		ui_->UpdatePointCloudGlobal(map_data_);
+	}
+----
+
+지도 블록 ID 계산 방식은 앞 장과 동일합니다. 지도 블록이 변경되면 PCL의 NDT 내부에 있는 Kd-트리를 다시 구축해야 합니다. 이 연산은 계산 비용이 상당히 커서 지도가 전환되는 순간 시스템이 일시적으로 지연(lag)될 수 있다는 점에 유의하십시오. 실제 상용 시스템에서는 전용 지도 로딩 스레드를 두어 이 작업을 비동기적으로 처리합니다.
+
+==== 주변 테스트 코드
+
+마지막으로 언패킹된 ROS 메시지를 융합 위치 추정 알고리즘에 전달합니다. 테스트 코드는 다음과 같습니다.
+
+.src/ch10/run_fusion_offline.cc
+[source,cpp]
+----
+	int main(int argc, char** argv) {
+		sad::Fusion fusion(FLAGS_config_yaml);
+		if (!fusion.Init()) {
+			return -1;
+		}
+
+		auto yaml = YAML::LoadFile(FLAGS_config_yaml);
+		auto bag_path = yaml["bag_path"].as<std::string>();
+		sad::RosbagIO rosbag_io(bag_path, sad::DatasetType::NCLT);
+
+		/// Deliver various messages to fusion
+		rosbag_io
+		.AddAutoRTKHandle([&fusion](GNSSPtr gnss) {
+			fusion.ProcessRTK(gnss);
+			return true;
+		})
+		.AddAutoPointCloudHandle([&](sensor_msgs::PointCloud2::Ptr cloud) -> bool {
+			fusion.ProcessPointCloud(cloud);
+			return true;
+		})
+		.AddImuHandle([&](IMUPtr imu) {
+			fusion.ProcessIMU(imu);
+			return true;
+		})
+		.Go();
+
+		LOG(INFO) << "done.";
+	}
+----
+
+이번 절의 코드를 테스트하려면 먼저 설정 파일의 ``bag_path`` 필드에 테스트 데이터 패킷을 지정해야 합니다. 공정한 평가를 위해 지도 작성에 사용한 것과는 다른 데이터 패킷을 사용하시기를 권합니다. NCLT 데이터셋은 서로 다른 여러 달에 걸쳐 수집되었습니다. 예를 들어 4월 데이터로 지도를 작성하고, 동적 객체가 일부 포함된 5월이나 6월 데이터로 위치 추정을 테스트해 볼 수 있습니다.
+
+``run_fusion_offline``을 실행하면 <<fig-fusion-test>>와 같은 융합 위치 추정 화면을 볼 수 있습니다. 회색 포인트 클라우드는 지도이며, 컬러 포인트 클라우드는 현재 스캔(일정 시간 동안 누적된 효과가 남아 있음)을 나타냅니다. 흰색 좌표계는 차량의 현재 위치 추정 결과입니다. <<fig-fusion-loc>>에서 볼 수 있듯이 대부분의 구간에서 효과적으로 위치 추정이 수행됩니다.
+
+[[fig-fusion-test]]
+.융합 위치 추정 테스트 결과
+image::localization-fusion_offline.png[융합 위치 추정 테스트 결과]
+
+이번 절에서는 포인트 클라우드 융합 위치 추정의 효과를 직접 확인했습니다. 이는 포인트 클라우드 위치 추정이 일반적으로 RTK보다 더 뛰어난 강건성을 제공함을 보여 줍니다. 포인트 클라우드 지도가 충분히 정확하기만 하면, 실외 RTK 신호 품질에 의존하지 않고도 지도가 구축된 대부분의 영역에서 안정적으로 동작할 수 있습니다.
+
+[[fig-fusion-loc]]
+.융합 위치 추정의 전체 결과
+image::localization-fusion-full.png[융합 위치 추정의 전체 결과]
+
+=== 요약
+
+이번 장에서는 <<ch-09,9장>>의 포인트 클라우드 지도 작성 결과를 바탕으로 기존 LiDAR 포인트 클라우드 지도를 활용한 융합 위치 추정 사례를 시연했습니다. 포인트 클라우드 위치 추정의 장단점은 다음과 같이 요약할 수 있습니다.
+
+1. 포인트 클라우드 위치 추정은 날씨나 차폐 조건이 아닌 장면 구조에 의존하므로 일반적으로 RTK보다 환경 적응력이 뛰어납니다. 실내외를 가리지 않고 큰 제약 없이 동작합니다.
+2. 포인트 클라우드 위치 추정 결과는 RTK와 마찬가지로 ESKF 필터에 통합할 수도 있고, <<ch-04,4장>>처럼 최적화 시스템을 구성하는 데 사용할 수도 있습니다.
+3. 대규모 환경에서는 지도를 분할하고 현재 위치 주변 영역만 적재하여 위치 추정에 사용해야 합니다.
+4. RTK와 달리 포인트 클라우드 위치 추정은 대략적인 초기 위치가 필요합니다. 초기 정확도가 충분하지 않으면 주변 위치와 각도에 대한 격자 탐색이 필요할 수 있습니다.
+5. 동적 장면에 대해서도 일정 수준의 적응력을 보여 줍니다. 주요 구조물(일반적으로 건물)이 크게 변하지 않는 한, 보행자나 차량 같은 작은 동적 객체는 보통 큰 방해가 되지 않습니다.
+6. 개방된 영역에서는 포인트 클라우드 지도를 2.5D 지도로 압축하여 <<Wolcott2017>>, <<Wolcott2015>>, <<Wan2018>> 저장 공간 요구량을 크게 줄일 수 있습니다. 지면 관계상 이러한 압축 알고리즘은 여기에서 자세히 다루지 않으므로, 구체적인 구현은 관련 문헌을 참고하시기 바랍니다.
+
+=== 연습 문제
+
+1. 이 책에서 제공하는 다른 데이터셋에 대해서도 지도 작성과 위치 추정을 테스트해 보십시오.
+2. PCL의 NDT를 대체할 수 있는 자체 NDT를 구현하여 지도 전환 시 발생하는 지연 문제를 해결해 보십시오.
+3. NDT 점수를 사용해 정합 품질을 평가하고, 점수가 지나치게 낮아지면 시스템을 재초기화하도록 구현해 보십시오.
+4. 이 프로그램을 구독 콜백(subscription callback)으로 동작하는 ROS 노드로 변환해 보십시오(기초적인 ROS 지식이 필요합니다).
+5. 2D/2.5D 지도 기반 위치 추정을 위해 포인트 클라우드 지도를 압축하는 실험을 수행해 보십시오 <<Wolcott2017>>.
